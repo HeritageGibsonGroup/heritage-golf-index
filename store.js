@@ -6,7 +6,7 @@
 //   invites/{email}           { email, createdAt }  (email in lower case)
 //   public/{uid}              summary every approved player can see: { name, hi, low, n, last, lastCourse, lastAgs, trend[], updatedAt }
 //   members/{uid}.following   uids this player follows (only they can read it)
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=6";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=8";
 
 export const DEMO = !FIREBASE_CONFIG || !FIREBASE_CONFIG.apiKey || FIREBASE_CONFIG.apiKey.startsWith("PASTE");
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -61,6 +61,30 @@ function firebaseStore() {
       try { await A.signInWithPopup(auth, p); }
       catch (e) { if (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment") await A.signInWithRedirect(auth, p); else throw e; }
     },
+    // PIN sign-in: Firebase's email-and-password sign-in, with a PIN of 6 or more digits as the password.
+    // A PIN can only be set by someone already signed in (by email link or Google), so it can't create an account.
+    async signInPin(email, pin) {
+      await ready;
+      try { await A.signInWithEmailAndPassword(auth, email, pin); }
+      catch (e) {
+        if (e.code === "auth/too-many-requests") throw new Error("Too many tries. Wait a few minutes, or use Forgot PIN.");
+        if (e.code === "auth/network-request-failed") throw new Error("No connection. Check your internet and try again.");
+        throw new Error("That email and PIN don't match. If you haven't set a PIN yet, sign in with an email link or Google first, then set one under PIN & devices.");
+      }
+    },
+    async setPin(pin) {
+      await ready;
+      const u = auth.currentUser;
+      try {
+        // email-link accounts already use the email-and-password sign-in method; Google-only accounts get it added
+        if (u.providerData.some((p) => p.providerId === "password")) await A.updatePassword(u, pin);
+        else await A.linkWithCredential(u, A.EmailAuthProvider.credential(u.email, pin));
+      } catch (e) {
+        if (e.code === "auth/requires-recent-login") throw new Error("For your security, sign out, sign back in (email link or Google), then set your PIN right away.");
+        throw new Error("Couldn't save the PIN: " + (e.message || e.code));
+      }
+    },
+    async resetPin(email) { await ready; await A.sendPasswordResetEmail(auth, email); },
     async signOut() { await ready; await A.signOut(auth); },
     async getMember(uid) { const s = await F.getDoc(F.doc(db, "members", uid)); return s.exists() ? { id: uid, ...s.data() } : null; },
     async createMember(uid, data) { await F.setDoc(F.doc(db, "members", uid), { ...data, createdAt: Date.now() }); },
@@ -71,6 +95,9 @@ function firebaseStore() {
     async listInvites() { return all(F.collection(db, "invites")); },
     async addInvite(email) { await F.setDoc(F.doc(db, "invites", email), { email, createdAt: Date.now() }); },
     async removeInvite(email) { await F.deleteDoc(F.doc(db, "invites", email)); },
+    // an invite can carry scores waiting for that person (rounds: {id: round}, ghinLow)
+    async getInvite(email) { const s = await F.getDoc(F.doc(db, "invites", email)); return s.exists() ? { id: email, ...s.data() } : null; },
+    async stageInvite(email, patch) { await F.updateDoc(F.doc(db, "invites", email), patch); },
     async listRounds(uid) { return all(F.collection(db, "members", uid, "rounds")); },
     async saveRound(uid, r) { const id = r.id || newId(); const { id: _, ...data } = r; await F.setDoc(F.doc(db, "members", uid, "rounds", id), data); return id; },
     async deleteRound(uid, id) { await F.deleteDoc(F.doc(db, "members", uid, "rounds", id)); },
@@ -103,6 +130,9 @@ function demoStore() {
     async finishLink() {},
     async google() { s.signedIn = true; save(); cb(ME); },
     async signOut() { s.signedIn = false; save(); cb(null); },
+    async signInPin(email, pin) { await tick(); if (!s.pins || s.pins[email] !== pin) throw new Error("That email and PIN don't match. If you haven't set a PIN yet, sign in with an email link or Google first, then set one under PIN & devices."); s.signedIn = true; save(); cb(ME); },
+    async setPin(pin) { await tick(); (s.pins = s.pins || {})[ME.email] = pin; save(); },
+    async resetPin() { await tick(); },
     async getMember(uid) { await tick(); return s.members[uid] ? { id: uid, ...clone(s.members[uid]) } : null; },
     async createMember(uid, data) { s.members[uid] = { ...data, createdAt: Date.now() }; save(); },
     async updateMember(uid, patch) { Object.assign(s.members[uid], patch); save(); },
@@ -112,6 +142,8 @@ function demoStore() {
     async listInvites() { return Object.values(clone(s.invites)).map((x) => ({ id: x.email, ...x })); },
     async addInvite(email) { s.invites[email] = { email, createdAt: Date.now() }; save(); },
     async removeInvite(email) { delete s.invites[email]; save(); },
+    async getInvite(email) { await tick(); return s.invites[email] ? { id: email, ...clone(s.invites[email]) } : null; },
+    async stageInvite(email, patch) { Object.assign(s.invites[email], clone(patch)); save(); },
     async listRounds(uid) { await tick(); return Object.entries(s.rounds[uid] || {}).map(([id, r]) => ({ id, ...clone(r) })); },
     async saveRound(uid, r) { const id = r.id || newId(); const { id: _, ...data } = r; (s.rounds[uid] = s.rounds[uid] || {})[id] = data; save(); return id; },
     async deleteRound(uid, id) { delete (s.rounds[uid] || {})[id]; save(); },

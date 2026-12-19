@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=6";
-import * as W from "./whs.js?v=6";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=6";
+import { store, DEMO } from "./store.js?v=8";
+import * as W from "./whs.js?v=8";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=8";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 6;
+const APP_VERSION = 8;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -67,19 +67,36 @@ function showSignIn() {
   setGate(`<div class="panel gate-card">
     <h2>Sign in</h2>
     <p class="note">This site is for invited players. Sign in with the email address you were invited with, or ask to join.</p>
-    <form id="g-email" class="stack">
-      <label>Email<input id="g-addr" type="email" autocomplete="email" required placeholder="you@example.com"></label>
-      <button type="submit">Email me a sign-in link</button>
+    <form id="g-pinform" class="stack">
+      <label>Email<input id="g-addr" type="email" autocomplete="username email" required placeholder="you@example.com"></label>
+      <label>PIN <span class="sub">(if you've set one)</span><input id="g-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="20"></label>
+      <div class="btns"><button type="submit">Sign in with PIN</button><button type="button" class="link" id="g-forgot">Forgot PIN?</button></div>
     </form>
     <div class="or"><span>or</span></div>
-    <button class="ghost wide" id="g-google">Continue with Google</button>
+    <button class="ghost wide" id="g-link">Email me a sign-in link</button>
+    <button class="ghost wide" id="g-google" style="margin-top:8px">Continue with Google</button>
     <p class="msg" id="g-msg" role="status"></p>
-    ${DEMO ? `<p class="note demo-note">Demo mode: no email is sent. Either button signs you in.</p>` : ""}
+    <p class="note">First time here? Use the email link or Google. Once you're in, you can set a PIN under <b>PIN &amp; devices</b>.</p>
+    ${DEMO ? `<p class="note demo-note">Demo mode: no email is sent. The link and Google buttons sign you in.</p>` : ""}
   </div>`);
-  $("g-email").onsubmit = async (ev) => {
+  const addr = () => $("g-addr").value.trim().toLowerCase();
+  const needAddr = () => { if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr())) return true; $("g-msg").textContent = "Type your email address first."; $("g-addr").focus(); return false; };
+  $("g-pinform").onsubmit = async (ev) => {
     ev.preventDefault();
-    const email = $("g-addr").value.trim().toLowerCase();
-    if (!email) return;
+    const pin = $("g-pin").value.trim();
+    if (!/^\d{6,}$/.test(pin)) { $("g-msg").textContent = pin ? "A PIN is 6 or more digits." : "Type your PIN, or use the email link or Google below."; return; }
+    $("g-msg").textContent = "Signing in…";
+    try { await store.signInPin(addr(), pin); } catch (e) { $("g-msg").textContent = e.message; }
+  };
+  $("g-forgot").onclick = async () => {
+    if (!needAddr()) return;
+    $("g-msg").textContent = "Sending…";
+    try { await store.resetPin(addr()); $("g-msg").textContent = `If ${addr()} has a PIN, an email to reset it is on its way (check spam too). The email says "password": type your new PIN there, 6 or more digits.`; }
+    catch (e) { $("g-msg").textContent = "Couldn't send the email: " + (e.message || e.code); }
+  };
+  $("g-link").onclick = async () => {
+    if (!needAddr()) return;
+    const email = addr();
     $("g-msg").textContent = "Sending…";
     try { await store.sendLink(email); if (!DEMO) $("g-msg").textContent = `Check ${email} for a sign-in link and open it on this device. It may take a minute (check spam too).`; }
     catch (e) { $("g-msg").textContent = "Couldn't send the link: " + (e.message || e.code); }
@@ -139,6 +156,8 @@ async function enter() {
     if (m.status !== "approved") return showBlocked();
     await reloadCourses();
     if (!S.courses.length && isAdmin()) { await store.saveCourse(HERITAGE); await reloadCourses(); }
+    // scores an admin staged on this person's invitation (from GHIN) join their record at sign-in
+    try { await copyStaged(); } catch (e) { console.warn("Couldn't bring in waiting scores", e); }
     await loadRecord();
     $("gate").hidden = true; $("app").hidden = false; $("tabs").hidden = false; $("tiles").hidden = false;
     renderAll();
@@ -205,6 +224,20 @@ function showFinishLink() {
 function renderDevice(el) {
   const url = location.origin + location.pathname;
   el.innerHTML = `<div class="wrap pane"><div class="panel stack" style="max-width:640px">
+    <h2>Your PIN</h2>
+    <p>With a PIN you can sign in on any phone or computer with your email address and PIN, without waiting for an email.</p>
+    <form id="d-pinform" class="stack" autocomplete="off">
+      <input type="email" autocomplete="username" value="${esc(S.user.email)}" hidden>
+      <div class="filters">
+        <label>New PIN (6 or more digits)<input id="d-pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="20" style="width:10rem"></label>
+        <label>Type it again<input id="d-pin2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="20" style="width:10rem"></label>
+        <button type="submit">Save PIN</button>
+      </div>
+    </form>
+    <p class="msg" id="d-pinmsg" role="status"></p>
+    <p class="note">This also changes a PIN you set before. Avoid easy ones like 123456 or your birthday. Forgot it later? Use <b>Forgot PIN?</b> on the sign-in page.</p>
+  </div>
+  <div class="panel stack" style="max-width:640px">
     <h2>Use the site on another device</h2>
     <p>Your rounds are saved online, so every phone, tablet and computer you sign in on shows the same record.</p>
     <h3>If you use Google to sign in</h3>
@@ -221,6 +254,16 @@ function renderDevice(el) {
     <p class="note">The link works only once and expires, so use it soon. You'll stay signed in on this device too.</p>
   </div></div>`;
   $("d-back").onclick = () => go("home");
+  $("d-pinform").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const p = $("d-pin").value.trim(), p2 = $("d-pin2").value.trim();
+    if (!/^\d{6,20}$/.test(p)) { $("d-pinmsg").textContent = "Use 6 or more digits (numbers only)."; return; }
+    if (/^(\d)\1+$/.test(p) || "01234567890123456789".includes(p) || "98765432109876543210".includes(p)) { $("d-pinmsg").textContent = "That PIN is too easy to guess. Try another."; return; }
+    if (p !== p2) { $("d-pinmsg").textContent = "The two PINs don't match."; return; }
+    $("d-pinmsg").textContent = "Saving…";
+    try { await store.setPin(p); $("d-pin").value = $("d-pin2").value = ""; $("d-pinmsg").textContent = `PIN saved. On any device, sign in with ${S.user.email} and your PIN.`; }
+    catch (e) { $("d-pinmsg").textContent = e.message; }
+  };
   $("d-send").onclick = async () => {
     $("d-send").disabled = true; $("d-msg").textContent = "Sending…";
     try { await store.sendLink(S.user.email, true); $("d-msg").textContent = `Sent. Open the email to ${S.user.email} on the device you want to add.`; }
@@ -231,7 +274,7 @@ function renderDevice(el) {
 // ---------- header, tabs ----------
 function renderAll() { renderHeader(); renderTabs(); renderTab(); }
 function renderHeader() {
-  $("who").innerHTML = `${esc(S.me.name)}${isAdmin() ? ` <span class="chip light">Admin</span>` : ""} · <button class="link inv" id="h-device">Add a device</button> · <button class="link inv" id="h-out">Sign out</button>`;
+  $("who").innerHTML = `${esc(S.me.name)}${isAdmin() ? ` <span class="chip light">Admin</span>` : ""} · <button class="link inv" id="h-device">PIN &amp; devices</button> · <button class="link inv" id="h-out">Sign out</button>`;
   $("h-out").onclick = () => store.signOut();
   $("h-device").onclick = () => go("device");
   const h = S.hist, cur = h.current;
@@ -245,12 +288,13 @@ function renderHeader() {
     tile("Low Index · 12 months", h.low != null ? idx(h.low) : "—", h.low != null ? "Basis for the caps" : "After 20 scores") +
     tile("Scores posted", S.rounds.length, h.pending9 ? "1 nine-hole score waiting to combine" : `${S.rounds.filter((r) => r.side !== "18").length} nine-hole`) +
     tile("Last round", last ? (h.calc[last.id].ags ?? "—") : "—", last ? `${fmtDate(last.date)} · ${esc(last.courseName)}` : "None yet");
-  if ($("h-back")) $("h-back").onclick = async () => { S.viewUid = null; S.viewName = ""; S.tab = "admin"; await loadRecord(); renderAll(); };
+  if ($("h-back")) $("h-back").onclick = async () => { S.viewUid = null; S.viewName = ""; S.tab = "admin"; S.form = null; await loadRecord(); renderAll(); };
 }
 function renderTabs() {
   const tabs = [["home", "Index"], ["rounds", "Rounds"], ["post", "Post a score"], ["friends", "Friends"], ["courses", "Courses"]];
   if (isAdmin()) tabs.push(["admin", "Admin"]);
-  const shown = tabs.filter(([k]) => !(k === "post" && viewingOther()));
+  // an admin viewing another player's record gets the Post tab only to edit one of that player's rounds
+  const shown = tabs.filter(([k]) => !(k === "post" && viewingOther() && !(S.tab === "post" && S.form && S.form.id)));
   if (!shown.some(([k]) => k === S.tab) && S.tab !== "device" && !(S.tab === "import" && isAdmin())) S.tab = "home";
   $("tabs").innerHTML = `<div class="wrap" role="tablist">${shown.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join("")}</div>`;
   $("tabs").querySelectorAll("button").forEach((b) => b.onclick = () => go(b.dataset.tab));
@@ -397,6 +441,11 @@ function courseHandicapTable(c, hi) {
 }
 
 // ---------- rounds ----------
+// A player can correct or delete a score for 24 hours after posting it; after that only an admin can.
+// The time limit isn't shown anywhere; trying after it shows LOCKED_MSG. (The Firestore rules enforce the same limit.)
+const LOCK_MS = 24 * 60 * 60 * 1000;
+const LOCKED_MSG = "This score is locked. If you need to have it changed, contact the administrator.";
+const isLocked = (r) => !isAdmin() && (r.src === "ghin" || Date.now() - (r.createdAt || 0) > LOCK_MS);
 function renderRounds(el) {
   const h = S.hist;
   const counting = new Set(h.counting.filter((e) => e.counts).map((e) => e.id));
@@ -414,13 +463,15 @@ function renderRounds(el) {
     tr.onclick = toggle; tr.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
   });
   const ed = $("rd-edit"), del = $("rd-del");
-  if (ed) ed.onclick = (e) => { e.stopPropagation(); const r = S.rounds.find((x) => x.id === S.openRound); S.form = formFromRound(r); go("post"); };
+  const locked = (r) => { if (!isLocked(r)) return false; $("rd-msg").textContent = LOCKED_MSG; return true; };
+  if (ed) ed.onclick = (e) => { e.stopPropagation(); const r = S.rounds.find((x) => x.id === S.openRound); if (locked(r)) return; S.form = formFromRound(r); go("post"); };
   if (del) del.onclick = async (e) => {
     e.stopPropagation();
     const r = S.rounds.find((x) => x.id === S.openRound);
+    if (locked(r)) return;
     if (!confirm(`Delete the round on ${fmtDate(r.date)} at ${r.courseName}? This can't be undone.`)) return;
     try { await store.deleteRound(recordUid(), r.id); S.openRound = null; await loadRecord(); renderAll(); }
-    catch (err) { alert("Couldn't delete: " + (err.message || err.code)); }
+    catch (err) { $("rd-msg").textContent = err.code === "permission-denied" ? LOCKED_MSG : "Couldn't delete: " + (err.message || err.code); }
   };
 }
 function roundDetail(r, c) {
@@ -445,7 +496,8 @@ function roundDetail(r, c) {
     <span><b>Differential</b> ${c.diff != null ? num1(c.diff) : "—"}</span>
     ${c.esr ? `<span><b>Exceptional score</b> ${c.esr.toFixed(1)} applied to the last 20</span>` : ""}
   </div>${c.note ? `<p class="note">${esc(c.note)}</p>` : ""}
-  <div class="btns">${mine && r.src !== "ghin" ? `<button class="ghost small" id="rd-edit">Edit</button>` : ""}<button class="ghost small danger" id="rd-del">Delete</button></div>`;
+  <div class="btns">${(mine || isAdmin()) && r.src !== "ghin" ? `<button class="ghost small" id="rd-edit">Edit</button>` : ""}<button class="ghost small danger" id="rd-del">Delete</button></div>
+  <p class="msg" id="rd-msg" role="status"></p>`;
 }
 
 // ---------- post a score ----------
@@ -611,9 +663,12 @@ async function saveRound() {
     if (!(f.nines[1] >= 18 && f.nines[1] <= 81)) problems.push("the back 9 score");
   } else if (f.mode === "total" && !(f.total >= holes * 2 && f.total <= holes * 9)) problems.push("the adjusted gross score");
   if (problems.length) { msg.textContent = "Please enter " + problems.join(", ") + "."; return; }
+  // the edit form may have been opened before the score locked
+  const orig = f.id ? S.rounds.find((x) => x.id === f.id) : null;
+  if (orig && isLocked(orig)) { msg.textContent = LOCKED_MSG; return; }
   const co = courseById(f.courseId);
   const round = {
-    id: f.id || null, uid: S.user.uid, date: f.date, courseId: f.courseId, courseName: co ? co.name : f.courseName || "", tee: f.tee, side: f.side,
+    id: f.id || null, uid: recordUid(), date: f.date, courseId: f.courseId, courseName: co ? co.name : f.courseName || "", tee: f.tee, side: f.side,
     rating: f.rating, slope: f.slope, par: f.par, pars: f.pars || null, hcp: f.hcp || null, pcc: 0,
     scores: f.mode === "holes" ? f.scores.slice() : null,
     nines: split ? f.nines.slice() : null,
@@ -623,13 +678,13 @@ async function saveRound() {
   };
   $("p-save").disabled = true; msg.textContent = "Saving…";
   try {
-    const id = await store.saveRound(S.user.uid, round);
+    const id = await store.saveRound(recordUid(), round);
     await loadRecord();
     S.form = newForm(); S.openRound = id;
     const c = S.hist.calc[id];
     S.tab = "rounds"; renderAll(); window.scrollTo(0, 0);
     flash(c && c.hiAfter != null ? `Saved. Handicap Index after this round: ${idx(c.hiAfter)}` : "Saved.");
-  } catch (e) { msg.textContent = "Couldn't save: " + (e.message || e.code); $("p-save").disabled = false; }
+  } catch (e) { msg.textContent = f.id && e.code === "permission-denied" ? LOCKED_MSG : "Couldn't save: " + (e.message || e.code); $("p-save").disabled = false; }
 }
 function flash(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { t.hidden = true; }, 4000); }
 
@@ -755,6 +810,7 @@ function inviteMessage(email) {
     `2. Sign in with "Continue with Google", or type ${email} and tap "Email me a sign-in link". Please use this email address: it's the one on the invitation.`,
     "3. The sign-in link comes from a noreply@...firebaseapp.com address, so it may land in your spam folder. Open the link on the same phone or computer where you asked for it.",
     "4. On an iPhone, open the site in Safari, then tap Share > Add to Home Screen to keep it handy.",
+    "5. Once you're in, tap \"PIN & devices\" at the top and choose a PIN. From then on you can sign in on any phone or computer with your email and PIN, with no email to wait for.",
     "",
     "After each round, use \"Post a score\". You'll have a handicap index once you've posted 3 scores.",
     "",
@@ -819,11 +875,23 @@ function importRound(row, uid, n) {
     rating: row.rating, slope: row.slope, par: row.par, pars: null, hcp: null, pcc: 0, scores: null, nines: null,
     gross: row.ags, ags: row.ags, ghinDiff: row.ghinDiff, createdAt: Date.now() + n, updatedAt: Date.now() };
 }
+// Scores staged on an invite wait there until the person first signs in; their app then copies them into their record.
+const stagedOf = (inv) => Object.entries((inv && inv.rounds) || {}).map(([id, r]) => ({ id, ...r }));
+async function copyStaged() {
+  let inv = null;
+  try { inv = await store.getInvite(S.user.email); } catch (e) { return; }
+  if (!inv || !inv.rounds) return;
+  const have = new Set((await store.listRounds(S.user.uid)).map((r) => r.id));
+  for (const r of stagedOf(inv)) if (!have.has(r.id)) await store.saveRound(S.user.uid, { ...r, uid: S.user.uid });
+  if (inv.ghinLow && !S.me.ghinLow) { await store.updateMember(S.user.uid, { ghinLow: inv.ghinLow }); S.me.ghinLow = inv.ghinLow; }
+}
 async function renderImport(el) {
   const m = S.importFor;
   if (!m || !isAdmin()) { go("admin"); return; }
   el.innerHTML = `<div class="wrap pane"><p class="empty">Loading ${esc(m.name)}'s rounds…</p></div>`;
-  const existing = await store.listRounds(m.id);
+  // m.invite: someone invited who hasn't signed in yet; the scores wait on their invite
+  const inv = m.invite ? await store.getInvite(m.invite) : null;
+  const existing = m.invite ? stagedOf(inv) : await store.listRounds(m.id);
   if (S.tab !== "import") return;
   const rows = S.importRows, good = rows ? rows.filter((r) => !r.problems.length && !r.dupe) : [];
   const low = m.ghinLow || {};
@@ -837,7 +905,9 @@ async function renderImport(el) {
     <div class="panel stack">
       <p class="note">For a player coming from GHIN. Paste one round per line: <b>date, course, tees, holes (18, F9 or B9), adjusted score, rating/slope, differential</b>.
         Use the differential GHIN shows; for a 9-hole score that's the 18-hole differential. Example:<br><code>2026-10-04, Heritage Golf Club, White, 18, 87, 69.4/126, 15.3</code></p>
-      <p class="note">${existing.length} round${existing.length === 1 ? "" : "s"} already in ${esc(m.name)}'s record. A line that matches one of them (same date, course and score) is skipped.</p>
+      ${m.invite ? `<p class="note"><b>${esc(m.invite)} hasn't signed in yet.</b> These scores wait with the invitation and show up in their record the first time they sign in with that email address. ${existing.length} already waiting.</p>`
+        : `<p class="note">${existing.length} round${existing.length === 1 ? "" : "s"} already in ${esc(m.name)}'s record.</p>`}
+      <p class="note">A line that matches one already there (same date, course and score) is skipped.</p>
       <label>Scores<textarea id="imp-text" rows="10" spellcheck="false" style="font-family:var(--mono);width:100%">${esc(S.importText || "")}</textarea></label>
       <div class="filters">
         <label>GHIN Low H.I. (optional)<input id="imp-low" inputmode="decimal" value="${low.value ?? ""}" style="width:7rem"></label>
@@ -870,14 +940,25 @@ async function renderImport(el) {
     keep(); goBtn.disabled = true;
     const lowV = numOrNull($("imp-low").value);
     try {
-      for (let i = 0; i < good.length; i++) { goBtn.textContent = `Importing ${i + 1} of ${good.length}…`; await store.saveRound(m.id, importRound(good[i], m.id, i)); }
       const ghinLow = lowV != null ? { value: lowV, date: S.importLowDate || (m.ghinLow && m.ghinLow.date) || lowDefaultDate(good) } : null;
+      if (m.invite) {
+        // staged rounds carry everything but the player's id, which their app adds when it copies them in
+        const add = {};
+        good.forEach((row, i) => { const { id, uid, ...r } = importRound(row, null, i); add[Date.now().toString(36) + i + Math.random().toString(36).slice(2, 6)] = r; });
+        goBtn.textContent = "Saving…";
+        await store.stageInvite(m.invite, { rounds: { ...((inv && inv.rounds) || {}), ...add }, ...(ghinLow ? { ghinLow } : {}) });
+        S.importRows = null; S.importText = ""; S.importLowDate = null;
+        go("admin");
+        flash(`${good.length} score${good.length === 1 ? " is" : "s are"} waiting for ${m.invite}. They'll appear the first time they sign in.`);
+        return;
+      }
+      for (let i = 0; i < good.length; i++) { goBtn.textContent = `Importing ${i + 1} of ${good.length}…`; await store.saveRound(m.id, importRound(good[i], m.id, i)); }
       if (ghinLow) await store.updateMember(m.id, { ghinLow });
       if (m.id === S.user.uid) S.me = await store.getMember(m.id);
       S.members = await store.listMembers();
       S.importRows = null; S.importText = ""; S.importLowDate = null;
       // show the player's record so the result can be checked against GHIN
-      S.viewUid = m.id === S.user.uid ? null : m.id; S.viewName = m.name; S.openRound = null;
+      S.viewUid = m.id === S.user.uid ? null : m.id; S.viewName = m.name; S.openRound = null; S.form = null;
       await loadRecord(); S.tab = "rounds"; renderAll(); window.scrollTo(0, 0);
       flash(`Imported ${good.length} round${good.length === 1 ? "" : "s"} for ${m.name}. Handicap Index: ${S.hist.current ? idx(S.hist.current.value) : "none yet"}.`);
     } catch (e) { goBtn.disabled = false; goBtn.textContent = "Try again"; $("imp-msg").textContent = "Couldn't finish the import: " + (e.message || e.code) + ". Rounds already saved stay; importing again skips them."; }
@@ -918,7 +999,7 @@ async function renderAdmin(el) {
     <div class="panel"><div class="head"><h2>Invite players</h2><p class="note">An invited email gets straight in. Anyone else who signs in has to wait for your approval.</p></div>
       <form id="inv-form" class="filters"><label style="flex:1 1 16rem">Email<input id="inv-email" type="email" required placeholder="friend@example.com"></label><button type="submit">Add invite</button></form>
       <p class="msg" id="inv-msg" role="status"></p>
-      ${S.invites.length ? `<div class="table-scroll"><table class="hc-table"><tbody>${S.invites.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((i) => `<tr class="${S.justInvited === i.email ? "counts" : ""}"><td>${esc(i.email)}</td><td>${joined.has(i.email) ? `<span class="chip counts-chip">Joined</span>` : `<span class="sub">Not signed in yet</span>`}</td><td class="num nowrap">${joined.has(i.email) ? "" : `<a class="btnlink" href="${esc(inviteMailto(i.email))}">Email invitation</a> <button class="ghost small" data-copyinv="${esc(i.email)}">Copy invitation</button> `}<button class="link" data-uninvite="${esc(i.email)}">Remove</button></td></tr>`).join("")}</tbody></table></div>
+      ${S.invites.length ? `<div class="table-scroll"><table class="hc-table"><tbody>${S.invites.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((i) => `<tr class="${S.justInvited === i.email ? "counts" : ""}"><td>${esc(i.email)}</td><td>${joined.has(i.email) ? `<span class="chip counts-chip">Joined</span>` : `<span class="sub">Not signed in yet</span>${i.rounds && Object.keys(i.rounds).length ? ` <span class="chip">${Object.keys(i.rounds).length} scores waiting</span>` : ""}`}</td><td class="num nowrap">${joined.has(i.email) ? "" : `<a class="btnlink" href="${esc(inviteMailto(i.email))}">Email invitation</a> <button class="ghost small" data-copyinv="${esc(i.email)}">Copy invitation</button> <button class="ghost small" data-impinv="${esc(i.email)}">Import scores</button> `}<button class="link" data-uninvite="${esc(i.email)}">Remove</button></td></tr>`).join("")}</tbody></table></div>
       <p class="note" style="margin-top:8px"><b>Email invitation</b> opens a ready-to-send message in your email program. If nothing opens (or you use Gmail in a browser), use <b>Copy invitation</b> and paste it into an email or a text.</p>` : ""}
       <p class="note" style="margin-top:10px">Then send them the site's address: <b>${esc(location.origin + location.pathname)}</b></p>
     </div></div>`;
@@ -935,8 +1016,13 @@ async function renderAdmin(el) {
   });
   el.querySelectorAll("[data-view]").forEach((b) => b.onclick = async () => {
     const m = S.members.find((x) => x.id === b.dataset.view);
-    S.viewUid = m.id === S.user.uid ? null : m.id; S.viewName = m.name; S.openRound = null;
+    S.viewUid = m.id === S.user.uid ? null : m.id; S.viewName = m.name; S.openRound = null; S.form = null;
     await loadRecord(); S.tab = "home"; renderAll(); window.scrollTo(0, 0);
+  });
+  el.querySelectorAll("[data-impinv]").forEach((b) => b.onclick = () => {
+    const inv = S.invites.find((x) => x.email === b.dataset.impinv);
+    S.importFor = { invite: inv.email, name: inv.email, ghinLow: inv.ghinLow || null }; S.importRows = null; S.importText = "";
+    go("import");
   });
   el.querySelectorAll("[data-import]").forEach((b) => b.onclick = () => {
     S.importFor = S.members.find((x) => x.id === b.dataset.import); S.importRows = null; S.importText = "";
