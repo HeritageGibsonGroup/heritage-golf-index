@@ -1,6 +1,6 @@
-import { store, DEMO } from "./store.js";
-import * as W from "./whs.js";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js";
+import { store, DEMO } from "./store.js?v=3";
+import * as W from "./whs.js?v=3";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=3";
 
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
@@ -17,7 +17,7 @@ const numOrNull = (v) => { if (v === "" || v == null) return null; const n = Num
 
 // ---------- state ----------
 const S = {
-  user: null, me: null, courses: [], rounds: [], hist: null,
+  user: null, me: null, courses: [], site: {}, rounds: [], hist: null,
   tab: "home", viewUid: null, viewName: "", openRound: null, form: null,
   members: [], invites: [], memberStats: {}, courseOpen: null, courseEdit: null,
 };
@@ -25,6 +25,14 @@ const isAdmin = () => S.me && S.me.role === "admin" && S.me.status === "approved
 const recordUid = () => S.viewUid || S.user.uid;
 const viewingOther = () => !!S.viewUid && S.viewUid !== S.user.uid;
 const courseById = (id) => S.courses.find((c) => c.id === id) || null;
+// Site settings live in a special record in the courses collection ("_site"), which every player can read and
+// only admins can change, so the existing security rules cover it. It's never listed as a course.
+const SITE_DOC = "_site";
+async function reloadCourses() {
+  const all = await store.listCourses();
+  S.site = all.find((c) => c.id === SITE_DOC) || {};
+  S.courses = all.filter((c) => c.id !== SITE_DOC && c.name);
+}
 const sortedCourses = () => S.courses.slice().sort((a, b) => (b.id === HOME_COURSE_ID) - (a.id === HOME_COURSE_ID) || a.name.localeCompare(b.name));
 
 // ---------- screens ----------
@@ -111,8 +119,8 @@ async function enter() {
     S.me = m;
     if (m.status === "pending") return showWaiting();
     if (m.status !== "approved") return showBlocked();
-    S.courses = await store.listCourses();
-    if (!S.courses.length && isAdmin()) { await store.saveCourse(HERITAGE); S.courses = await store.listCourses(); }
+    await reloadCourses();
+    if (!S.courses.length && isAdmin()) { await store.saveCourse(HERITAGE); await reloadCourses(); }
     await loadRecord();
     $("gate").hidden = true; $("app").hidden = false; $("tabs").hidden = false; $("tiles").hidden = false;
     renderAll();
@@ -122,20 +130,89 @@ async function enter() {
 async function loadRecord() {
   S.rounds = await store.listRounds(recordUid());
   S.hist = W.buildHistory(S.rounds, todayIso());
+  if (!viewingOther()) await syncMySummary();
+}
+
+// ---------- shared summaries (what other players see) ----------
+function summaryFrom(name, rounds, h) {
+  const last = rounds.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0))[0];
+  return {
+    name: name || "", hi: h.current ? h.current.value : null, low: h.low ?? null, n: rounds.length,
+    last: last ? last.date : null, lastCourse: last ? last.courseName || "" : null, lastAgs: last && h.calc[last.id] ? h.calc[last.id].ags ?? null : null,
+    trend: h.revisions.slice(-12).map((r) => r.value),
+  };
+}
+function samePublic(a, b) {
+  if (!a) return false;
+  const { updatedAt, id, ...rest } = a;
+  return JSON.stringify(rest, Object.keys(b).sort()) === JSON.stringify(b, Object.keys(b).sort());
+}
+async function syncMySummary() {
+  const sum = summaryFrom(S.me.name, S.rounds, S.hist);
+  if (S.publicOff || (S.lastSummary && JSON.stringify(S.lastSummary) === JSON.stringify(sum))) return;
+  try { await store.setPublic(S.user.uid, { ...sum, updatedAt: Date.now() }); S.lastSummary = sum; }
+  catch (e) { if (e.code === "permission-denied") S.publicOff = true; else console.warn("Couldn't share summary", e); }
 }
 
 store.onAuth((u) => {
   S.user = u; S.me = null; S.viewUid = null; S.tab = "home";
   if (DEMO) $("demo-band").hidden = false;
-  if (!u) return showSignIn();
+  if (!u) return store.linkPending() ? showFinishLink() : showSignIn();
   enter();
 }).catch(showError);
+
+// A sign-in link opened on a device that didn't ask for it (for example, adding a phone): confirm the email first.
+function showFinishLink() {
+  setGate(`<div class="panel gate-card">
+    <h2>Finish signing in</h2>
+    <p class="note">To add this device, type the email address the sign-in link was sent to.</p>
+    <form id="g-finish" class="stack">
+      <label>Email<input id="g-faddr" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+      <button type="submit">Sign in on this device</button>
+    </form>
+    <p class="msg" id="g-msg" role="status"></p>
+  </div>`);
+  $("g-finish").onsubmit = async (ev) => {
+    ev.preventDefault();
+    $("g-msg").textContent = "Signing in…";
+    try { await store.finishLink($("g-faddr").value); }
+    catch (e) { $("g-msg").textContent = e.message; if (!store.linkPending()) setTimeout(showSignIn, 2500); }
+  };
+}
+
+// Signed in already: send a sign-in link to use on a second phone, tablet or computer.
+function renderDevice(el) {
+  const url = location.origin + location.pathname;
+  el.innerHTML = `<div class="wrap pane"><div class="panel stack" style="max-width:640px">
+    <h2>Use the site on another device</h2>
+    <p>Your rounds are saved online, so every phone, tablet and computer you sign in on shows the same record.</p>
+    <h3>If you use Google to sign in</h3>
+    <p>On the other device, open <b>${esc(url)}</b> and tap <b>Continue with Google</b> with the same Google account. That's all.</p>
+    <h3>Or get a sign-in link by email</h3>
+    <p>We'll email a sign-in link to <b>${esc(S.user.email)}</b>.</p>
+    <ol class="steps">
+      <li>On the <b>device you want to add</b> (not this one), open that email. It comes from a noreply@…firebaseapp.com address, so check your spam folder if it isn't there in a minute or two.</li>
+      <li>Tap the link. The site opens and asks you to type your email address once, to confirm it's you.</li>
+      <li>On an iPhone, open the site in Safari, then tap <b>Share &gt; Add to Home Screen</b> to keep it handy.</li>
+    </ol>
+    <div class="btns"><button id="d-send">Email me a link for another device</button><button class="ghost" id="d-back">Back</button></div>
+    <p class="msg" id="d-msg" role="status"></p>
+    <p class="note">The link works only once and expires, so use it soon. You'll stay signed in on this device too.</p>
+  </div></div>`;
+  $("d-back").onclick = () => go("home");
+  $("d-send").onclick = async () => {
+    $("d-send").disabled = true; $("d-msg").textContent = "Sending…";
+    try { await store.sendLink(S.user.email, true); $("d-msg").textContent = `Sent. Open the email to ${S.user.email} on the device you want to add.`; }
+    catch (e) { $("d-msg").textContent = "Couldn't send the link: " + (e.message || e.code); $("d-send").disabled = false; }
+  };
+}
 
 // ---------- header, tabs ----------
 function renderAll() { renderHeader(); renderTabs(); renderTab(); }
 function renderHeader() {
-  $("who").innerHTML = `${esc(S.me.name)}${isAdmin() ? ` <span class="chip light">Admin</span>` : ""} · <button class="link inv" id="h-out">Sign out</button>`;
+  $("who").innerHTML = `${esc(S.me.name)}${isAdmin() ? ` <span class="chip light">Admin</span>` : ""} · <button class="link inv" id="h-device">Add a device</button> · <button class="link inv" id="h-out">Sign out</button>`;
   $("h-out").onclick = () => store.signOut();
+  $("h-device").onclick = () => go("device");
   const h = S.hist, cur = h.current;
   const last = S.rounds.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0))[0];
   const need = Math.max(0, 3 - h.entries.length);
@@ -150,10 +227,10 @@ function renderHeader() {
   if ($("h-back")) $("h-back").onclick = async () => { S.viewUid = null; S.viewName = ""; S.tab = "admin"; await loadRecord(); renderAll(); };
 }
 function renderTabs() {
-  const tabs = [["home", "Index"], ["rounds", "Rounds"], ["post", "Post a score"], ["courses", "Courses"]];
-  if (isAdmin()) tabs.push(["admin", "Players"]);
+  const tabs = [["home", "Index"], ["rounds", "Rounds"], ["post", "Post a score"], ["friends", "Friends"], ["courses", "Courses"]];
+  if (isAdmin()) tabs.push(["admin", "Admin"]);
   const shown = tabs.filter(([k]) => !(k === "post" && viewingOther()));
-  if (!shown.some(([k]) => k === S.tab)) S.tab = "home";
+  if (!shown.some(([k]) => k === S.tab) && S.tab !== "device") S.tab = "home";
   $("tabs").innerHTML = `<div class="wrap" role="tablist">${shown.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join("")}</div>`;
   $("tabs").querySelectorAll("button").forEach((b) => b.onclick = () => go(b.dataset.tab));
 }
@@ -166,7 +243,65 @@ function renderTab() {
     else if (S.tab === "post") renderPost(el);
     else if (S.tab === "courses") renderCourses(el);
     else if (S.tab === "admin") renderAdmin(el);
+    else if (S.tab === "friends") renderFriends(el);
+    else if (S.tab === "device") renderDevice(el);
   } catch (e) { console.error(e); el.innerHTML = `<p class="empty">Couldn't show this page: ${esc(e.message)}</p>`; }
+}
+
+// ---------- friends: everyone's index, and the players you follow ----------
+function sparkline(vals) {
+  if (!vals || vals.length < 2) return "";
+  const Wd = 110, H = 30, lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1) * (Wd - 4) + 2).toFixed(1)},${(2 + (v - lo) / span * (H - 4)).toFixed(1)}`).join(" ");
+  // lower index is better, so a falling index draws as a rising line
+  return `<svg class="spark" viewBox="0 0 ${Wd} ${H}" width="${Wd}" height="${H}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--green)" stroke-width="2"/></svg>`;
+}
+function trendText(p) {
+  const t = p.trend || [];
+  if (t.length < 2) return "";
+  const ch = W.r1(t[t.length - 1] - t[0]);
+  return ch === 0 ? "No change" : `${ch < 0 ? "▼" : "▲"} ${Math.abs(ch).toFixed(1)} over ${t.length} revisions`;
+}
+async function renderFriends(el) {
+  el.innerHTML = `<div class="wrap pane"><p class="empty">Loading players…</p></div>`;
+  let list;
+  try { list = await store.listPublic(); }
+  catch (e) {
+    // the database rules that allow sharing indexes haven't been published yet
+    const off = e.code === "permission-denied";
+    el.innerHTML = `<div class="wrap pane"><div class="panel"><h2>Friends</h2><p class="note" style="margin-top:8px">${off
+      ? `Seeing other players' indexes isn't switched on yet.${isAdmin() ? " To turn it on, publish the updated database rules in Firebase (Firestore &gt; Rules)." : " Check back soon."}`
+      : `Couldn't load players: ${esc(e.message || e.code)}`}</p></div></div>`;
+    return;
+  }
+  if (S.tab !== "friends") return;
+  const following = new Set(S.me.following || []);
+  const sort = S.friendSort || "name";
+  list.sort(sort === "index" ? (a, b) => (a.hi ?? 99) - (b.hi ?? 99) || a.name.localeCompare(b.name) : (a, b) => a.name.localeCompare(b.name));
+  const mine = list.filter((p) => following.has(p.id));
+  const lastTxt = (p) => p.last ? `${fmtDate(p.last)}${p.lastCourse ? ` · ${esc(p.lastCourse)}` : ""}${p.lastAgs != null ? ` · ${p.lastAgs}` : ""}` : "No rounds yet";
+  const followBtn = (p) => p.id === S.user.uid ? `<span class="chip">You</span>` :
+    `<button class="${following.has(p.id) ? "small" : "ghost small"}" data-follow="${esc(p.id)}" aria-pressed="${following.has(p.id)}">${following.has(p.id) ? "Following" : "Follow"}</button>`;
+  const cards = mine.map((p) => `<div class="tile friend"><div class="fhead"><span class="k">${esc(p.name)}</span>${followBtn(p)}</div>
+      <div class="frow"><span class="v">${idx(p.hi)}</span>${sparkline(p.trend)}</div>
+      <span class="s">${p.hi == null ? `${p.n} score${p.n === 1 ? "" : "s"} posted · needs 3` : `${trendText(p)}${p.low != null ? ` · Low ${idx(p.low)}` : ""}`}</span>
+      <span class="s">Last round: ${lastTxt(p)}</span></div>`).join("");
+  const rows = list.map((p) => `<tr class="${p.id === S.user.uid ? "counts" : ""}"><td><b>${esc(p.name)}</b></td><td class="num"><b>${idx(p.hi)}</b></td><td class="num">${p.low != null ? idx(p.low) : "—"}</td><td class="num">${p.n}</td><td>${lastTxt(p)}</td><td class="num">${followBtn(p)}</td></tr>`).join("");
+  el.innerHTML = `<div class="wrap pane">
+    <div class="panel"><div class="head"><h2>Following</h2><p class="note">${mine.length ? "Players you follow, at a glance" : "Tap Follow next to a player below to keep them here."}</p></div>
+      ${mine.length ? `<div class="tiles friends-grid">${cards}</div>` : ""}</div>
+    <div class="panel"><div class="head"><h2>All players</h2><label class="inline">Sort by <select id="fr-sort"><option value="name" ${sort === "name" ? "selected" : ""}>Name</option><option value="index" ${sort === "index" ? "selected" : ""}>Index</option></select></label></div>
+      ${list.length ? `<div class="table-scroll"><table class="hc-table"><thead><tr><th>Player</th><th class="num">Index</th><th class="num">Low (12 mo)</th><th class="num">Scores</th><th>Last round</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="empty">No other players yet.</p>`}
+      <p class="note" style="margin-top:10px">Everyone with access sees these indexes. Scorecards stay private to each player. Who you follow is visible only to you.</p></div>
+  </div>`;
+  $("fr-sort").onchange = (e) => { S.friendSort = e.target.value; renderFriends(el); };
+  el.querySelectorAll("[data-follow]").forEach((b) => b.onclick = async () => {
+    const id = b.dataset.follow, next = new Set(S.me.following || []);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    b.disabled = true;
+    try { await store.updateMember(S.user.uid, { following: [...next] }); S.me.following = [...next]; renderFriends(el); }
+    catch (e) { b.disabled = false; alert("Couldn't save: " + (e.message || e.code)); }
+  });
 }
 
 // ---------- home: index, history, scores that count, caps, course handicaps ----------
@@ -247,7 +382,7 @@ function renderRounds(el) {
   const rows = list.map((r) => {
     const c = h.calc[r.id] || {};
     const open = S.openRound === r.id;
-    return `<tr class="rrow${open ? " open" : ""}" data-id="${esc(r.id)}" tabindex="0" aria-expanded="${open}"><td>${fmtDate(r.date)}</td><td>${esc(r.courseName)}<div class="sub">${esc(r.tee)} · ${SIDE[r.side]}${r.scores ? "" : " · total only"}</div></td><td class="num">${c.gross ?? ""}</td><td class="num"><b>${c.ags ?? ""}</b></td><td class="num">${c.diff != null ? num1(c.diff) : `<span class="sub">—</span>`}${counting.has(r.id) ? ` <span class="chip counts-chip">✓</span>` : ""}</td><td class="num">${c.hiAfter != null ? idx(c.hiAfter) : ""}</td></tr>` +
+    return `<tr class="rrow${open ? " open" : ""}" data-id="${esc(r.id)}" tabindex="0" aria-expanded="${open}"><td>${fmtDate(r.date)}</td><td>${esc(r.courseName)}<div class="sub">${esc(r.tee)} · ${SIDE[r.side]}${r.scores ? "" : r.nines ? ` · ${r.nines[0]} out, ${r.nines[1]} in` : " · total only"}</div></td><td class="num">${c.gross ?? ""}</td><td class="num"><b>${c.ags ?? ""}</b></td><td class="num">${c.diff != null ? num1(c.diff) : `<span class="sub">—</span>`}${counting.has(r.id) ? ` <span class="chip counts-chip">✓</span>` : ""}</td><td class="num">${c.hiAfter != null ? idx(c.hiAfter) : ""}</td></tr>` +
       (open ? `<tr class="detail"><td colspan="6">${roundDetail(r, c)}</td></tr>` : "");
   }).join("");
   el.innerHTML = `<div class="wrap pane"><div class="head"><h2>Rounds</h2><p class="note">Newest first. Tap a round for its scorecard. ✓ = counts in the current index.</p></div>
@@ -284,7 +419,7 @@ function roundDetail(r, c) {
     <span><b>Tees</b> ${esc(r.tee)} (${num1(r.rating)} / ${r.slope}, par ${r.par})</span>
     <span><b>Index at play</b> ${idx(c.hiAtPlay)}</span>
     <span><b>Course handicap</b> ${chTxt(c.ch)}</span>
-    <span><b>Adjusted score</b> ${c.ags}</span>
+    <span><b>Adjusted score</b> ${c.ags}${r.nines ? ` (front ${r.nines[0]}, back ${r.nines[1]})` : ""}</span>
     <span><b>Differential</b> ${c.diff != null ? num1(c.diff) : "—"}</span>
     ${c.esr ? `<span><b>Exceptional score</b> ${c.esr.toFixed(1)} applied to the last 20</span>` : ""}
   </div>${c.note ? `<p class="note">${esc(c.note)}</p>` : ""}
@@ -294,13 +429,13 @@ function roundDetail(r, c) {
 // ---------- post a score ----------
 function newForm() {
   const co = courseById(HOME_COURSE_ID) || sortedCourses()[0];
-  const f = { id: null, createdAt: null, date: todayIso(), courseId: co ? co.id : "", tee: "", side: "18", mode: "holes", rating: null, slope: null, par: null, scores: [], total: null };
+  const f = { id: null, createdAt: null, date: todayIso(), courseId: co ? co.id : "", tee: "", side: "18", mode: "holes", rating: null, slope: null, par: null, scores: [], total: null, nines: [null, null] };
   if (co) { const white = (co.tees || []).find((t) => t.name === "White"); f.tee = (white || (co.tees || [])[0] || {}).name || ""; }
   applyTee(f);
   return f;
 }
 function formFromRound(r) {
-  return { id: r.id, createdAt: r.createdAt, date: r.date, courseId: r.courseId, courseName: r.courseName, tee: r.tee, side: r.side, mode: r.scores ? "holes" : "total", rating: r.rating, slope: r.slope, par: r.par, scores: r.scores ? r.scores.slice() : [], total: r.scores ? null : r.ags, pars: r.pars, hcp: r.hcp };
+  return { id: r.id, createdAt: r.createdAt, date: r.date, courseId: r.courseId, courseName: r.courseName, tee: r.tee, side: r.side, mode: r.scores ? "holes" : "total", rating: r.rating, slope: r.slope, par: r.par, scores: r.scores ? r.scores.slice() : [], total: r.scores ? null : r.ags, nines: r.nines ? r.nines.slice() : [null, null], pars: r.pars, hcp: r.hcp };
 }
 // fill rating, slope and par from the course card for the chosen tees and holes
 function applyTee(f) {
@@ -358,6 +493,11 @@ function renderPost(el) {
       </div>
       ${f.mode === "holes" ? `<div class="holes">${f.side === "18" ? half(0, 9, "Out") + half(9, 18, "In") : half(0, 9, f.side === "F" ? "Out" : "In")}</div>
         <p class="note">Max score is net double bogey (par + 2 + your strokes on that hole)${S.hist.indexOn(f.date) == null ? ", or par + 5 until you have an index" : ""}. Higher scores are reduced automatically.</p>`
+      : f.side === "18" ? `<div class="panel"><div class="filters">
+          <label style="max-width:180px">Front 9 (holes 1-9)<input id="p-front" type="number" inputmode="numeric" value="${f.nines[0] ?? ""}"></label>
+          <label style="max-width:180px">Back 9 (holes 10-18)<input id="p-back" type="number" inputmode="numeric" value="${f.nines[1] ?? ""}"></label>
+          <p class="note" style="align-self:center">18-hole total: <b id="p-ninesum">${f.nines[0] && f.nines[1] ? f.nines[0] + f.nines[1] : "—"}</b></p></div>
+        <p class="note">Enter the front nine and back nine adjusted scores separately: each hole capped at net double bogey, par + 2 + strokes you get on that hole${S.hist.indexOn(f.date) == null ? " (par + 5 until you have an index)" : ""}. Entering hole by hole does this for you.</p></div>`
       : `<div class="panel"><label style="max-width:260px">Adjusted gross score<input id="p-total" type="number" inputmode="numeric" value="${f.total ?? ""}"></label>
         <p class="note">Your score with each hole capped at net double bogey: par + 2 + strokes you get on that hole${S.hist.indexOn(f.date) == null ? " (par + 5 until you have an index)" : ""}. Entering hole by hole does this for you.</p></div>`}
       <div class="totals">
@@ -374,12 +514,19 @@ function renderPost(el) {
   $("p-date").onchange = (e) => { f.date = e.target.value; rerender(); };
   $("p-course").onchange = (e) => { f.courseId = e.target.value; const c2 = courseById(f.courseId); f.tee = ((c2.tees || []).find((t) => t.name === f.tee) || (c2.tees || [])[0] || {}).name || ""; f.scores = []; applyTee(f); rerender(); };
   $("p-tee").onchange = (e) => { f.tee = e.target.value; applyTee(f); rerender(); };
-  $("p-side").onchange = (e) => { f.side = e.target.value; f.scores = []; applyTee(f); rerender(); };
+  $("p-side").onchange = (e) => { f.side = e.target.value; f.scores = []; f.nines = [null, null]; f.total = null; applyTee(f); rerender(); };
   $("p-rating").oninput = (e) => { f.rating = numOrNull(e.target.value); updateTotals(); };
   $("p-slope").oninput = (e) => { f.slope = numOrNull(e.target.value); updateTotals(); };
   $("p-par").oninput = (e) => { if (!f.pars) { f.par = numOrNull(e.target.value); updateTotals(); } };
   el.querySelectorAll(".seg.mode button").forEach((b) => b.onclick = () => { f.mode = b.dataset.mode; rerender(); });
   if ($("p-total")) $("p-total").oninput = (e) => { f.total = numOrNull(e.target.value); updateTotals(); };
+  const nineInput = (k) => (e) => {
+    f.nines[k] = numOrNull(e.target.value);
+    f.total = f.nines[0] > 0 && f.nines[1] > 0 ? f.nines[0] + f.nines[1] : null;
+    $("p-ninesum").textContent = f.total || "—";
+    updateTotals();
+  };
+  if ($("p-front")) { $("p-front").oninput = nineInput(0); $("p-back").oninput = nineInput(1); }
   el.querySelectorAll("input.cell").forEach((inp) => {
     inp.oninput = () => {
       inp.value = inp.value.replace(/\D/g, "").slice(0, 2);
@@ -422,14 +569,21 @@ async function saveRound() {
   if (!(f.slope >= 55 && f.slope <= 155)) problems.push("a slope between 55 and 155");
   if (!(f.par >= 27 && f.par <= 80)) problems.push("the par");
   if (f.mode === "holes" && !f.scores.every((s) => s >= 1 && s <= 20)) problems.push("a score for every hole");
-  if (f.mode === "total" && !(f.total >= holes * 2 && f.total <= holes * 9)) problems.push("the adjusted gross score");
+  const split = f.mode === "total" && holes === 18;
+  if (split) {
+    // an 18-hole total must be posted as its front nine and back nine
+    if (!(f.nines[0] >= 18 && f.nines[0] <= 81)) problems.push("the front 9 score");
+    if (!(f.nines[1] >= 18 && f.nines[1] <= 81)) problems.push("the back 9 score");
+  } else if (f.mode === "total" && !(f.total >= holes * 2 && f.total <= holes * 9)) problems.push("the adjusted gross score");
   if (problems.length) { msg.textContent = "Please enter " + problems.join(", ") + "."; return; }
   const co = courseById(f.courseId);
   const round = {
     id: f.id || null, uid: S.user.uid, date: f.date, courseId: f.courseId, courseName: co ? co.name : f.courseName || "", tee: f.tee, side: f.side,
     rating: f.rating, slope: f.slope, par: f.par, pars: f.pars || null, hcp: f.hcp || null, pcc: 0,
     scores: f.mode === "holes" ? f.scores.slice() : null,
-    gross: f.mode === "holes" ? sum(f.scores) : f.total, ags: f.mode === "total" ? f.total : null,
+    nines: split ? f.nines.slice() : null,
+    gross: f.mode === "holes" ? sum(f.scores) : split ? f.nines[0] + f.nines[1] : f.total,
+    ags: f.mode === "total" ? (split ? f.nines[0] + f.nines[1] : f.total) : null,
     createdAt: f.createdAt || Date.now(), updatedAt: Date.now(),
   };
   $("p-save").disabled = true; msg.textContent = "Saving…";
@@ -461,14 +615,27 @@ function renderCourses(el) {
     if ($("c-edit")) $("c-edit").onclick = () => { S.courseEdit = JSON.parse(JSON.stringify(open)); renderCourses(el); };
     if ($("c-del")) $("c-del").onclick = async () => {
       if (!confirm(`Delete ${open.name}? Rounds already posted there keep their ratings and stay in everyone's records.`)) return;
-      try { await store.deleteCourse(open.id); S.courses = await store.listCourses(); S.courseOpen = null; renderCourses(el); } catch (e) { alert("Couldn't delete: " + (e.message || e.code)); }
+      try { await store.deleteCourse(open.id); await reloadCourses(); S.courseOpen = null; renderCourses(el); } catch (e) { alert("Couldn't delete: " + (e.message || e.code)); }
     };
     return;
   }
+  const contact = S.site.contactEmail;
   el.innerHTML = `<div class="wrap pane"><div class="head"><h2>Courses</h2>${isAdmin() ? `<button class="ghost" id="c-new">Add course</button>` : ""}</div>
     <div class="panel table-scroll"><table class="hc-table"><thead><tr><th>Course</th><th class="num">Tees</th><th class="num">Par</th></tr></thead><tbody>
     ${sortedCourses().map((c) => `<tr class="rrow" data-id="${esc(c.id)}" tabindex="0"><td>${esc(c.name)}</td><td class="num">${(c.tees || []).length}</td><td class="num">${c.pars ? sum(c.pars) : "—"}</td></tr>`).join("")}
-    </tbody></table>${S.courses.length ? "" : `<p class="empty">No courses yet.</p>`}</div></div>`;
+    </tbody></table>${S.courses.length ? "" : `<p class="empty">No courses yet.</p>`}</div>
+    <div class="panel request"><h3>Want a course added?</h3>
+      <p>If you would like to add a course to the app, send its pars, stroke indexes and each tee's yardage, rating and slope (or send a scanned scorecard with that information) to
+      ${contact ? `<a href="mailto:${esc(contact)}?subject=${encodeURIComponent("Course for the Heritage Golf Index Tracker")}"><b>${esc(contact)}</b></a>.` : "the site's organizer."}</p>
+      ${isAdmin() ? `<form id="c-contact" class="filters" style="margin-top:10px"><label style="flex:1 1 16rem">Contact email shown here (only signed-in players see it)<input id="c-contact-email" type="email" value="${esc(contact || "")}" placeholder="you@example.com"></label><button class="ghost" type="submit">Save</button><span class="msg" id="c-contact-msg" role="status"></span></form>` : ""}
+    </div></div>`;
+  if ($("c-contact")) $("c-contact").onsubmit = async (e) => {
+    e.preventDefault();
+    const v = $("c-contact-email").value.trim().toLowerCase();
+    if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { $("c-contact-msg").textContent = "That doesn't look like an email address."; return; }
+    try { await store.saveCourse({ id: SITE_DOC, contactEmail: v || null }); await reloadCourses(); renderCourses(el); flash("Contact email saved."); }
+    catch (err) { $("c-contact-msg").textContent = "Couldn't save: " + (err.message || err.code); }
+  };
   el.querySelectorAll("tr.rrow").forEach((tr) => { const open2 = () => { S.courseOpen = tr.dataset.id; renderCourses(el); }; tr.onclick = open2; tr.onkeydown = (e) => { if (e.key === "Enter") open2(); }; });
   if ($("c-new")) $("c-new").onclick = () => { S.courseEdit = { id: null, name: "", pars: null, hcp: null, tees: [{ name: "White" }] }; renderCourses(el); };
 }
@@ -516,19 +683,53 @@ function renderCourseForm(el) {
         newId = base; for (let k = 2; courseById(newId); k++) newId = `${base}-${k}`;
       }
       const id = await store.saveCourse({ ...c, id: newId });
-      S.courses = await store.listCourses(); S.courseEdit = null; S.courseOpen = id; renderCourses(el);
+      await reloadCourses(); S.courseEdit = null; S.courseOpen = id; renderCourses(el);
     } catch (err) { $("cf-msg").textContent = "Couldn't save: " + (err.message || err.code); }
   };
 }
 
 // ---------- admin: players, approvals, invites ----------
+const siteUrl = () => location.origin + location.pathname;
+function inviteMessage(email) {
+  const subject = "You're invited to the Heritage Golf Index Tracker";
+  const body = [
+    "Hi,",
+    "",
+    "You have been invited to join the Heritage Golf Index Tracker, where we keep our handicap indexes under the USGA rules.",
+    "",
+    `1. Open the site: ${siteUrl()}`,
+    `2. Sign in with "Continue with Google", or type ${email} and tap "Email me a sign-in link". Please use this email address: it's the one on the invitation.`,
+    "3. The sign-in link comes from a noreply@...firebaseapp.com address, so it may land in your spam folder. Open the link on the same phone or computer where you asked for it.",
+    "4. On an iPhone, open the site in Safari, then tap Share > Add to Home Screen to keep it handy.",
+    "",
+    "After each round, use \"Post a score\". You'll have a handicap index once you've posted 3 scores.",
+    "",
+    S.me && S.me.name ? S.me.name : "",
+  ].join("\n");
+  return { subject, body };
+}
+function inviteMailto(email) {
+  const { subject, body } = inviteMessage(email);
+  return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
 async function renderAdmin(el) {
   if (!isAdmin()) return;
   el.innerHTML = `<div class="wrap pane"><p class="empty">Loading players…</p></div>`;
   try {
     [S.members, S.invites] = await Promise.all([store.listMembers(), store.listInvites()]);
     const approved = S.members.filter((m) => m.status === "approved");
-    const stats = await Promise.all(approved.map(async (m) => { try { const rs = await store.listRounds(m.id); const h = W.buildHistory(rs, todayIso()); return [m.id, { n: rs.length, hi: h.current ? h.current.value : null, last: rs.reduce((a, r) => r.date > a ? r.date : a, "") }]; } catch (e) { return [m.id, null]; } }));
+    const pubs = Object.fromEntries((await store.listPublic().catch(() => [])).map((p) => [p.id, p]));
+    const stats = await Promise.all(approved.map(async (m) => {
+      try {
+        const rs = await store.listRounds(m.id); const h = W.buildHistory(rs, todayIso());
+        // keep each player's shared summary current, including players who haven't signed in since summaries began
+        const sum = summaryFrom(m.name, rs, h);
+        if (!samePublic(pubs[m.id], sum)) await store.setPublic(m.id, { ...sum, updatedAt: Date.now() }).catch(() => {});
+        return [m.id, { n: rs.length, hi: sum.hi, last: sum.last }];
+      } catch (e) { return [m.id, null]; }
+    }));
+    // players without access drop off the Friends list
+    await Promise.all(S.members.filter((m) => m.status !== "approved" && pubs[m.id]).map((m) => store.deletePublic(m.id).catch(() => {})));
     S.memberStats = Object.fromEntries(stats);
   } catch (e) { el.innerHTML = `<div class="wrap pane"><p class="empty">Couldn't load players: ${esc(e.message || e.code)}</p></div>`; return; }
   if (S.tab !== "admin") return;
@@ -545,15 +746,21 @@ async function renderAdmin(el) {
     <div class="panel"><div class="head"><h2>Invite players</h2><p class="note">An invited email gets straight in. Anyone else who signs in has to wait for your approval.</p></div>
       <form id="inv-form" class="filters"><label style="flex:1 1 16rem">Email<input id="inv-email" type="email" required placeholder="friend@example.com"></label><button type="submit">Add invite</button></form>
       <p class="msg" id="inv-msg" role="status"></p>
-      ${S.invites.length ? `<div class="table-scroll"><table class="hc-table"><tbody>${S.invites.map((i) => `<tr><td>${esc(i.email)}</td><td>${joined.has(i.email) ? `<span class="chip counts-chip">Joined</span>` : `<span class="sub">Not signed in yet</span>`}</td><td class="num"><button class="link" data-uninvite="${esc(i.email)}">Remove</button></td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${S.invites.length ? `<div class="table-scroll"><table class="hc-table"><tbody>${S.invites.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((i) => `<tr class="${S.justInvited === i.email ? "counts" : ""}"><td>${esc(i.email)}</td><td>${joined.has(i.email) ? `<span class="chip counts-chip">Joined</span>` : `<span class="sub">Not signed in yet</span>`}</td><td class="num nowrap">${joined.has(i.email) ? "" : `<a class="btnlink" href="${esc(inviteMailto(i.email))}">Email invitation</a> <button class="ghost small" data-copyinv="${esc(i.email)}">Copy invitation</button> `}<button class="link" data-uninvite="${esc(i.email)}">Remove</button></td></tr>`).join("")}</tbody></table></div>
+      <p class="note" style="margin-top:8px"><b>Email invitation</b> opens a ready-to-send message in your email program. If nothing opens (or you use Gmail in a browser), use <b>Copy invitation</b> and paste it into an email or a text.</p>` : ""}
       <p class="note" style="margin-top:10px">Then send them the site's address: <b>${esc(location.origin + location.pathname)}</b></p>
     </div></div>`;
   const act = async (fn) => { try { await fn(); renderAdmin(el); } catch (e) { alert("Couldn't do that: " + (e.message || e.code)); } };
   el.querySelectorAll("[data-approve]").forEach((b) => b.onclick = () => act(() => store.updateMember(b.dataset.approve, { status: "approved" })));
   el.querySelectorAll("[data-decline]").forEach((b) => b.onclick = () => { if (confirm("Decline this request? They won't be able to use the site.")) act(() => store.updateMember(b.dataset.decline, { status: "disabled" })); });
-  el.querySelectorAll("[data-block]").forEach((b) => b.onclick = () => { const m = S.members.find((x) => x.id === b.dataset.block); if (confirm(`Remove ${m.name}'s access? Their rounds are kept, and you can restore access later.`)) act(() => store.updateMember(m.id, { status: "disabled" })); });
+  el.querySelectorAll("[data-block]").forEach((b) => b.onclick = () => { const m = S.members.find((x) => x.id === b.dataset.block); if (confirm(`Remove ${m.name}'s access? Their rounds are kept, and you can restore access later.`)) act(async () => { await store.updateMember(m.id, { status: "disabled" }); await store.deletePublic(m.id).catch(() => {}); }); });
   el.querySelectorAll("[data-role]").forEach((b) => b.onclick = () => { const m = S.members.find((x) => x.id === b.dataset.role); const mk = m.role !== "admin"; if (confirm(mk ? `Make ${m.name} an admin? They'll be able to approve players, see everyone's rounds and edit courses.` : `Remove ${m.name}'s admin rights?`)) act(() => store.updateMember(m.id, { role: mk ? "admin" : "player" })); });
   el.querySelectorAll("[data-uninvite]").forEach((b) => b.onclick = () => act(() => store.removeInvite(b.dataset.uninvite)));
+  el.querySelectorAll("[data-copyinv]").forEach((b) => b.onclick = async () => {
+    const { subject, body } = inviteMessage(b.dataset.copyinv);
+    try { await navigator.clipboard.writeText(`${subject}\n\n${body}`); flash("Invitation copied. Paste it into an email or a text."); }
+    catch (e) { prompt("Copy this invitation:", `${subject}\n\n${body}`); }
+  });
   el.querySelectorAll("[data-view]").forEach((b) => b.onclick = async () => {
     const m = S.members.find((x) => x.id === b.dataset.view);
     S.viewUid = m.id === S.user.uid ? null : m.id; S.viewName = m.name; S.openRound = null;
@@ -563,6 +770,7 @@ async function renderAdmin(el) {
     e.preventDefault();
     const email = $("inv-email").value.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { $("inv-msg").textContent = "That doesn't look like an email address."; return; }
-    act(() => store.addInvite(email));
+    S.justInvited = email;
+    act(async () => { await store.addInvite(email); flash("Invite added. Now send them the invitation."); });
   };
 }

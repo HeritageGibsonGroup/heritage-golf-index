@@ -40,6 +40,16 @@ h1 { font: 700 clamp(28px, 6vw, 46px)/1 var(--display); margin: 6px 0 0; text-tr
 .tile .k { font: 600 12px/1.2 var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--muted) }
 .tile .v { font: 700 34px/1 var(--display); font-variant-numeric: tabular-nums }
 .tile .s { font-size: 13px; color: var(--muted) }
+.friends-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)) }
+.tile.friend { border: 1px solid var(--line); gap: 4px }
+.tile.friend .fhead { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+.tile.friend .fhead .k { font-size: 15px; color: var(--ink); letter-spacing: .06em }
+.tile.friend .frow { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.spark { display: block }
+.steps { margin: 0; padding-left: 1.3em; display: grid; gap: 6px }
+.panel.request p { margin: 0 }
+.panel.stack p, .panel.stack h3 { margin: 0 }
+label.inline { display: flex; align-items: center; gap: 8px }
 .viewing { grid-column: 1 / -1; background: var(--sand); color: #1b1405; border-radius: 4px; padding: 8px 12px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap }
 nav.tabs { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line) }
 nav.tabs .wrap { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none }
@@ -69,6 +79,7 @@ input, select { font: 16px var(--body); color: var(--ink); background: var(--bg)
 input[readonly] { color: var(--muted) }
 :focus-visible { outline: 2px solid var(--under); outline-offset: 2px }
 button { font: 600 15px/1 var(--display); letter-spacing: .08em; text-transform: uppercase; border-radius: 4px; padding: 11px 14px; cursor: pointer; border: 1px solid var(--green); background: var(--green); color: var(--green-ink) }
+a.btnlink { display: inline-block; font: 600 13px/1 var(--display); letter-spacing: .08em; text-transform: uppercase; border-radius: 4px; padding: 7px 10px; background: var(--green); color: var(--green-ink); text-decoration: none; border: 1px solid var(--green) }
 button.ghost { background: transparent; color: var(--ink); border-color: var(--line) }
 button.small { padding: 7px 10px; font-size: 13px }
 button.wide { width: 100% }
@@ -181,6 +192,6 @@ table.sc { width: 100%; min-width: 520px; border-collapse: collapse }
 </main>
 <div id="toast" role="status" hidden></div>
 <noscript><p class="empty">This site needs JavaScript.</p></noscript>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=3"></script>
 </body>
 </html>
