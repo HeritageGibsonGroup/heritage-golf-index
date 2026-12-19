@@ -6,7 +6,7 @@
 //   invites/{email}           { email, createdAt }  (email in lower case)
 //   public/{uid}              summary every approved player can see: { name, hi, low, n, last, lastCourse, lastAgs, trend[], updatedAt }
 //   members/{uid}.following   uids this player follows (only they can read it)
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=5";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=6";
 
 export const DEMO = !FIREBASE_CONFIG || !FIREBASE_CONFIG.apiKey || FIREBASE_CONFIG.apiKey.startsWith("PASTE");
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=5";
-import * as W from "./whs.js?v=5";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=5";
+import { store, DEMO } from "./store.js?v=6";
+import * as W from "./whs.js?v=6";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=6";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -145,9 +145,12 @@ async function enter() {
   } catch (e) { showError(e); }
 }
 
+// a player's handicap history; a GHIN Low H.I. brought in with their scores counts for the caps
+const histOf = (rounds, member) => W.buildHistory(rounds, todayIso(), { ghinLow: member && member.ghinLow });
+const recordMember = () => viewingOther() ? (S.members || []).find((m) => m.id === S.viewUid) : S.me;
 async function loadRecord() {
   S.rounds = await store.listRounds(recordUid());
-  S.hist = W.buildHistory(S.rounds, todayIso());
+  S.hist = histOf(S.rounds, recordMember());
   if (!viewingOther()) await syncMySummary();
 }
 
@@ -248,7 +251,7 @@ function renderTabs() {
   const tabs = [["home", "Index"], ["rounds", "Rounds"], ["post", "Post a score"], ["friends", "Friends"], ["courses", "Courses"]];
   if (isAdmin()) tabs.push(["admin", "Admin"]);
   const shown = tabs.filter(([k]) => !(k === "post" && viewingOther()));
-  if (!shown.some(([k]) => k === S.tab) && S.tab !== "device") S.tab = "home";
+  if (!shown.some(([k]) => k === S.tab) && S.tab !== "device" && !(S.tab === "import" && isAdmin())) S.tab = "home";
   $("tabs").innerHTML = `<div class="wrap" role="tablist">${shown.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${S.tab === k}">${l}</button>`).join("")}</div>`;
   $("tabs").querySelectorAll("button").forEach((b) => b.onclick = () => go(b.dataset.tab));
 }
@@ -263,6 +266,7 @@ function renderTab() {
     else if (S.tab === "admin") renderAdmin(el);
     else if (S.tab === "friends") renderFriends(el);
     else if (S.tab === "device") renderDevice(el);
+    else if (S.tab === "import") renderImport(el);
   } catch (e) { console.error(e); el.innerHTML = `<p class="empty">Couldn't show this page: ${esc(e.message)}</p>`; }
 }
 
@@ -400,7 +404,7 @@ function renderRounds(el) {
   const rows = list.map((r) => {
     const c = h.calc[r.id] || {};
     const open = S.openRound === r.id;
-    return `<tr class="rrow${open ? " open" : ""}" data-id="${esc(r.id)}" tabindex="0" aria-expanded="${open}"><td>${fmtDate(r.date)}</td><td>${esc(r.courseName)}<div class="sub">${esc(r.tee)} · ${SIDE[r.side]}${r.scores ? "" : r.nines ? ` · ${r.nines[0]} out, ${r.nines[1]} in` : " · total only"}</div></td><td class="num">${c.gross ?? ""}</td><td class="num"><b>${c.ags ?? ""}</b></td><td class="num">${c.diff != null ? num1(c.diff) : `<span class="sub">—</span>`}${counting.has(r.id) ? ` <span class="chip counts-chip">✓</span>` : ""}</td><td class="num">${c.hiAfter != null ? idx(c.hiAfter) : ""}</td></tr>` +
+    return `<tr class="rrow${open ? " open" : ""}" data-id="${esc(r.id)}" tabindex="0" aria-expanded="${open}"><td>${fmtDate(r.date)}</td><td>${esc(r.courseName)}<div class="sub">${esc(r.tee)} · ${SIDE[r.side]}${r.scores ? "" : r.nines ? ` · ${r.nines[0]} out, ${r.nines[1]} in` : r.src === "ghin" ? "" : " · total only"}${r.src === "ghin" ? ` <span class="chip">GHIN</span>` : ""}</div></td><td class="num">${c.gross ?? ""}</td><td class="num"><b>${c.ags ?? ""}</b></td><td class="num">${c.diff != null ? num1(c.diff) : `<span class="sub">—</span>`}${counting.has(r.id) ? ` <span class="chip counts-chip">✓</span>` : ""}</td><td class="num">${c.hiAfter != null ? idx(c.hiAfter) : ""}</td></tr>` +
       (open ? `<tr class="detail"><td colspan="6">${roundDetail(r, c)}</td></tr>` : "");
   }).join("");
   el.innerHTML = `<div class="wrap pane"><div class="head"><h2>Rounds</h2><p class="note">Newest first. Tap a round for its scorecard. ✓ = counts in the current index.</p></div>
@@ -441,17 +445,23 @@ function roundDetail(r, c) {
     <span><b>Differential</b> ${c.diff != null ? num1(c.diff) : "—"}</span>
     ${c.esr ? `<span><b>Exceptional score</b> ${c.esr.toFixed(1)} applied to the last 20</span>` : ""}
   </div>${c.note ? `<p class="note">${esc(c.note)}</p>` : ""}
-  <div class="btns">${mine ? `<button class="ghost small" id="rd-edit">Edit</button>` : ""}<button class="ghost small danger" id="rd-del">Delete</button></div>`;
+  <div class="btns">${mine && r.src !== "ghin" ? `<button class="ghost small" id="rd-edit">Edit</button>` : ""}<button class="ghost small danger" id="rd-del">Delete</button></div>`;
 }
 
 // ---------- post a score ----------
 function newForm() {
   const co = courseById(HOME_COURSE_ID) || sortedCourses()[0];
-  const f = { id: null, createdAt: null, date: todayIso(), courseId: co ? co.id : "", tee: "", side: "18", mode: "holes", rating: null, slope: null, par: null, scores: [], total: null, nines: [null, null] };
-  if (co) { const white = (co.tees || []).find((t) => t.name === "White"); f.tee = (white || (co.tees || [])[0] || {}).name || ""; }
+  let mode = "holes";
+  try { if (localStorage.getItem("hgit-post-mode") === "total") mode = "total"; } catch (e) {}
+  const f = { id: null, createdAt: null, date: todayIso(), courseId: co ? co.id : "", tee: "", side: "18", mode, rating: null, slope: null, par: null, scores: [], total: null, nines: [null, null] };
+  if (co) { const white = (co.tees || []).find((t) => t.name === "White"); f.tee = (teeFor(co) || white || (co.tees || [])[0] || {}).name || ""; }
   applyTee(f);
   return f;
 }
+// the tees last chosen at each course, remembered on this device (still offered only if the course has them)
+function savedTees() { try { return JSON.parse(localStorage.getItem("hgit-post-tees") || "{}") || {}; } catch (e) { return {}; } }
+function teeFor(co) { const name = co && savedTees()[co.id]; return name ? (co.tees || []).find((t) => t.name === name) || null : null; }
+function rememberTee(courseId, tee) { try { localStorage.setItem("hgit-post-tees", JSON.stringify({ ...savedTees(), [courseId]: tee })); } catch (e) {} }
 function formFromRound(r) {
   return { id: r.id, createdAt: r.createdAt, date: r.date, courseId: r.courseId, courseName: r.courseName, tee: r.tee, side: r.side, mode: r.scores ? "holes" : "total", rating: r.rating, slope: r.slope, par: r.par, scores: r.scores ? r.scores.slice() : [], total: r.scores ? null : r.ags, nines: r.nines ? r.nines.slice() : [null, null], pars: r.pars, hcp: r.hcp };
 }
@@ -532,13 +542,18 @@ function renderPost(el) {
     </form></div>`;
   const rerender = () => renderPost(el);
   $("p-date").onchange = (e) => { f.date = e.target.value; rerender(); };
-  $("p-course").onchange = (e) => { f.courseId = e.target.value; const c2 = courseById(f.courseId); f.tee = ((c2.tees || []).find((t) => t.name === f.tee) || (c2.tees || [])[0] || {}).name || ""; f.scores = []; applyTee(f); rerender(); };
-  $("p-tee").onchange = (e) => { f.tee = e.target.value; applyTee(f); rerender(); };
+  $("p-course").onchange = (e) => { f.courseId = e.target.value; const c2 = courseById(f.courseId); f.tee = (teeFor(c2) || (c2.tees || []).find((t) => t.name === f.tee) || (c2.tees || [])[0] || {}).name || ""; f.scores = []; applyTee(f); rerender(); };
+  $("p-tee").onchange = (e) => { f.tee = e.target.value; rememberTee(f.courseId, f.tee); applyTee(f); rerender(); };
   $("p-side").onchange = (e) => { f.side = e.target.value; f.scores = []; f.nines = [null, null]; f.total = null; applyTee(f); rerender(); };
   $("p-rating").oninput = (e) => { f.rating = numOrNull(e.target.value); updateTotals(); };
   $("p-slope").oninput = (e) => { f.slope = numOrNull(e.target.value); updateTotals(); };
   $("p-par").oninput = (e) => { if (!f.pars) { f.par = numOrNull(e.target.value); updateTotals(); } };
-  el.querySelectorAll(".seg.mode button").forEach((b) => b.onclick = () => { f.mode = b.dataset.mode; rerender(); });
+  el.querySelectorAll(".seg.mode button").forEach((b) => b.onclick = () => {
+    f.mode = b.dataset.mode;
+    // remember the choice on this device: new rounds start in the same mode
+    try { localStorage.setItem("hgit-post-mode", f.mode); } catch (e) {}
+    rerender();
+  });
   if ($("p-total")) $("p-total").oninput = (e) => { f.total = numOrNull(e.target.value); updateTotals(); };
   const nineInput = (k) => (e) => {
     f.nines[k] = numOrNull(e.target.value);
@@ -751,6 +766,124 @@ function inviteMailto(email) {
   const { subject, body } = inviteMessage(email);
   return `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
+// ---------- import scores from GHIN (admin) ----------
+// One line per round: date, course, tees, holes (18, F9 or B9), adjusted score, rating/slope, GHIN differential.
+// For a 9-hole score, the differential is the 18-hole one GHIN shows.
+function parseImportDate(s) {
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${pad(+m[1])}-${pad(+m[2])}`;
+  return null;
+}
+function parseImport(text, existing) {
+  const have = new Set(existing.map((r) => `${r.date}|${(r.courseName || "").toLowerCase()}|${r.ags ?? r.gross}`));
+  const seen = new Set();
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line) => {
+    const f = line.split(/\t|,/).map((x) => x.trim());
+    const row = { line, problems: [] };
+    if (f.length !== 7) { row.problems.push("needs 7 items separated by commas"); return row; }
+    const [d, course, tee, holes, score, rs, diff] = f;
+    row.date = parseImportDate(d); if (!row.date || isNaN(new Date(row.date + "T12:00:00"))) row.problems.push("date");
+    else if (row.date > todayIso()) row.problems.push("date is in the future");
+    const h = holes.toUpperCase().replace(/\s/g, "");
+    row.side = h === "18" ? "18" : ["9", "F", "F9", "FRONT", "FRONT9"].includes(h) ? "F" : ["B", "B9", "BACK", "BACK9"].includes(h) ? "B" : null;
+    if (!row.side) row.problems.push("holes (18, F9 or B9)");
+    const nine = row.side && row.side !== "18";
+    // match the course to one in the app, so it shows under that course; otherwise keep the name as written
+    const co = S.courses.find((c) => c.name.toLowerCase() === course.toLowerCase()) || S.courses.find((c) => course.length >= 4 && c.name.toLowerCase().startsWith(course.toLowerCase()));
+    row.courseId = co ? co.id : null; row.courseName = co ? co.name : course;
+    if (!row.courseName) row.problems.push("course");
+    row.tee = tee || "—";
+    row.ags = Number(score);
+    if (!Number.isInteger(row.ags) || row.ags < (nine ? 25 : 50) || row.ags > (nine ? 80 : 160)) row.problems.push("score");
+    const m = rs.match(/^(\d{2}(?:\.\d)?)\s*\/\s*(\d{2,3})$/);
+    row.rating = m ? +m[1] : null; row.slope = m ? +m[2] : null;
+    if (!m || row.rating < (nine ? 25 : 55) || row.rating > (nine ? 42 : 80) || row.slope < 55 || row.slope > 155) row.problems.push("rating/slope (like 69.4/126)");
+    row.ghinDiff = diff === "" ? NaN : Number(diff);
+    if (!isFinite(row.ghinDiff) || row.ghinDiff < -10 || row.ghinDiff > 60) row.problems.push("differential");
+    row.par = co && co.pars ? sum(W.holeRange(row.side || "18").map((i) => co.pars[i])) : nine ? 36 : 72;
+    const key = `${row.date}|${row.courseName.toLowerCase()}|${row.ags}`;
+    row.dupe = have.has(key) || seen.has(key); seen.add(key);
+    return row;
+  });
+}
+// Low H.I. with no date given: the day before the newest imported score, so it caps that score's revision and lasts a year
+function lowDefaultDate(rows) {
+  const newest = rows.map((r) => r.date).sort().pop() || todayIso();
+  const d = new Date(newest + "T12:00:00"); d.setDate(d.getDate() - 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function importRound(row, uid, n) {
+  return { id: null, uid, src: "ghin", date: row.date, courseId: row.courseId, courseName: row.courseName, tee: row.tee, side: row.side,
+    rating: row.rating, slope: row.slope, par: row.par, pars: null, hcp: null, pcc: 0, scores: null, nines: null,
+    gross: row.ags, ags: row.ags, ghinDiff: row.ghinDiff, createdAt: Date.now() + n, updatedAt: Date.now() };
+}
+async function renderImport(el) {
+  const m = S.importFor;
+  if (!m || !isAdmin()) { go("admin"); return; }
+  el.innerHTML = `<div class="wrap pane"><p class="empty">Loading ${esc(m.name)}'s rounds…</p></div>`;
+  const existing = await store.listRounds(m.id);
+  if (S.tab !== "import") return;
+  const rows = S.importRows, good = rows ? rows.filter((r) => !r.problems.length && !r.dupe) : [];
+  const low = m.ghinLow || {};
+  let est = "";
+  if (rows && good.length) {
+    const ghinLow = low.value != null ? { value: low.value, date: S.importLowDate || low.date || lowDefaultDate(good) } : null;
+    const h = W.buildHistory(existing.concat(good.map((r, i) => ({ ...importRound(r, m.id, i), id: "new" + i }))), todayIso(), { ghinLow });
+    est = `<p class="note"><b>Handicap Index after the import: ${h.current ? idx(h.current.value) : "none yet (needs 3 scores)"}.</b> Compare it with the player's index on GHIN. A small difference is normal; a big one usually means a line was read wrong.</p>`;
+  }
+  el.innerHTML = `<div class="wrap pane"><div class="head"><h2>Import scores for ${esc(m.name)}</h2><button class="ghost" id="imp-back">← Back to Admin</button></div>
+    <div class="panel stack">
+      <p class="note">For a player coming from GHIN. Paste one round per line: <b>date, course, tees, holes (18, F9 or B9), adjusted score, rating/slope, differential</b>.
+        Use the differential GHIN shows; for a 9-hole score that's the 18-hole differential. Example:<br><code>2026-10-04, Heritage Golf Club, White, 18, 87, 69.4/126, 15.3</code></p>
+      <p class="note">${existing.length} round${existing.length === 1 ? "" : "s"} already in ${esc(m.name)}'s record. A line that matches one of them (same date, course and score) is skipped.</p>
+      <label>Scores<textarea id="imp-text" rows="10" spellcheck="false" style="font-family:var(--mono);width:100%">${esc(S.importText || "")}</textarea></label>
+      <div class="filters">
+        <label>GHIN Low H.I. (optional)<input id="imp-low" inputmode="decimal" value="${low.value ?? ""}" style="width:7rem"></label>
+        <label>Date of that low<input id="imp-lowdate" type="date" value="${esc(S.importLowDate || low.date || "")}"></label>
+      </div>
+      <p class="note">The Low H.I. is the lowest index in the last 12 months, shown on GHIN's handicap page. With it, the soft and hard caps work from the start; it stops counting 12 months after its date. If you don't know the date, leave it blank and the day before the newest imported score is used.</p>
+      <div class="btns"><button type="button" id="imp-check">Check</button><span class="msg" id="imp-msg" role="status"></span></div>
+    </div>
+    ${rows ? `<div class="panel table-scroll"><h3>Preview</h3>${est}
+      <table class="hc-table"><thead><tr><th>Date</th><th>Course</th><th>Tees</th><th>Holes</th><th class="num">Score</th><th class="num">Rating / slope</th><th class="num">Diff.</th><th></th></tr></thead><tbody>
+      ${rows.map((r) => r.problems.length ? `<tr class="dim"><td colspan="7"><code>${esc(r.line)}</code></td><td class="over">Check: ${esc(r.problems.join(", "))}</td></tr>`
+        : `<tr class="${r.dupe ? "dim" : ""}"><td class="nowrap">${fmtDate(r.date)}</td><td>${esc(r.courseName)}${r.courseId ? "" : ` <span class="chip">not in Courses</span>`}</td><td>${esc(r.tee)}</td><td>${SIDE[r.side]}</td><td class="num">${r.ags}</td><td class="num">${num1(r.rating)} / ${r.slope}</td><td class="num">${num1(r.ghinDiff)}</td><td>${r.dupe ? "Already there: skipped" : "Ready"}</td></tr>`).join("")}
+      </tbody></table>
+      <div class="btns" style="margin-top:12px"><button type="button" id="imp-go" ${good.length ? "" : "disabled"}>Import ${good.length} round${good.length === 1 ? "" : "s"}</button>
+        ${rows.some((r) => r.problems.length) ? `<span class="note">Lines marked "Check" won't be imported. Fix them above and click Check again, or import the rest.</span>` : ""}</div>
+    </div>` : ""}</div>`;
+  const keep = () => { S.importText = $("imp-text").value; S.importLowDate = $("imp-lowdate").value || null; };
+  $("imp-back").onclick = () => { S.importRows = null; go("admin"); };
+  $("imp-check").onclick = () => {
+    keep();
+    const low = numOrNull($("imp-low").value);
+    if ($("imp-low").value.trim() && (low == null || low < -10 || low > 54)) { $("imp-msg").textContent = "The Low H.I. should be a number like 12.4."; return; }
+    S.importRows = parseImport(S.importText, existing);
+    if (!S.importRows.length) { $("imp-msg").textContent = "Paste at least one round first."; return; }
+    S.importFor = { ...m, ghinLow: low != null ? { value: low, date: S.importLowDate } : null };
+    renderImport(el);
+  };
+  const goBtn = $("imp-go");
+  if (goBtn) goBtn.onclick = async () => {
+    keep(); goBtn.disabled = true;
+    const lowV = numOrNull($("imp-low").value);
+    try {
+      for (let i = 0; i < good.length; i++) { goBtn.textContent = `Importing ${i + 1} of ${good.length}…`; await store.saveRound(m.id, importRound(good[i], m.id, i)); }
+      const ghinLow = lowV != null ? { value: lowV, date: S.importLowDate || (m.ghinLow && m.ghinLow.date) || lowDefaultDate(good) } : null;
+      if (ghinLow) await store.updateMember(m.id, { ghinLow });
+      if (m.id === S.user.uid) S.me = await store.getMember(m.id);
+      S.members = await store.listMembers();
+      S.importRows = null; S.importText = ""; S.importLowDate = null;
+      // show the player's record so the result can be checked against GHIN
+      S.viewUid = m.id === S.user.uid ? null : m.id; S.viewName = m.name; S.openRound = null;
+      await loadRecord(); S.tab = "rounds"; renderAll(); window.scrollTo(0, 0);
+      flash(`Imported ${good.length} round${good.length === 1 ? "" : "s"} for ${m.name}. Handicap Index: ${S.hist.current ? idx(S.hist.current.value) : "none yet"}.`);
+    } catch (e) { goBtn.disabled = false; goBtn.textContent = "Try again"; $("imp-msg").textContent = "Couldn't finish the import: " + (e.message || e.code) + ". Rounds already saved stay; importing again skips them."; }
+  };
+}
+
 async function renderAdmin(el) {
   if (!isAdmin()) return;
   el.innerHTML = `<div class="wrap pane"><p class="empty">Loading players…</p></div>`;
@@ -760,7 +893,7 @@ async function renderAdmin(el) {
     const pubs = Object.fromEntries((await store.listPublic().catch(() => [])).map((p) => [p.id, p]));
     const stats = await Promise.all(approved.map(async (m) => {
       try {
-        const rs = await store.listRounds(m.id); const h = W.buildHistory(rs, todayIso());
+        const rs = await store.listRounds(m.id); const h = histOf(rs, m);
         // keep each player's shared summary current, including players who haven't signed in since summaries began
         const sum = summaryFrom(m.name, rs, h);
         if (!samePublic(pubs[m.id], sum)) await store.setPublic(m.id, { ...sum, updatedAt: Date.now() }).catch(() => {});
@@ -780,7 +913,7 @@ async function renderAdmin(el) {
     <div class="panel"><div class="head"><h2>Players</h2><p class="note">${S.members.filter((m) => m.status === "approved").length} with access</p></div>
       <div class="table-scroll"><table class="hc-table"><thead><tr><th>Player</th><th class="num">Index</th><th class="num">Rounds</th><th>Last played</th><th></th></tr></thead><tbody>
       ${others.map((m) => { const st = S.memberStats[m.id]; const me = m.id === S.user.uid; return `<tr class="${m.status !== "approved" ? "dim" : ""}"><td><b>${esc(m.name)}</b>${m.role === "admin" ? ` <span class="chip">Admin</span>` : ""}${m.status !== "approved" ? ` <span class="chip">No access</span>` : ""}<div class="sub">${esc(m.email)}</div></td><td class="num">${st ? idx(st.hi) : ""}</td><td class="num">${st ? st.n : ""}</td><td>${st && st.last ? fmtDate(st.last) : ""}</td>
-        <td class="num nowrap">${m.status === "approved" ? `<button class="ghost small" data-view="${esc(m.id)}">View</button>` : ""}${me ? "" : m.status === "approved" ? ` <button class="link" data-block="${esc(m.id)}">Remove access</button>` : ` <button class="link" data-approve="${esc(m.id)}">Restore access</button>`}${!me && m.status === "approved" ? ` <button class="link" data-role="${esc(m.id)}">${m.role === "admin" ? "Remove admin" : "Make admin"}</button>` : ""}</td></tr>`; }).join("")}
+        <td class="num nowrap">${m.status === "approved" ? `<button class="ghost small" data-view="${esc(m.id)}">View</button> <button class="ghost small" data-import="${esc(m.id)}">Import scores</button>` : ""}${me ? "" : m.status === "approved" ? ` <button class="link" data-block="${esc(m.id)}">Remove access</button>` : ` <button class="link" data-approve="${esc(m.id)}">Restore access</button>`}${!me && m.status === "approved" ? ` <button class="link" data-role="${esc(m.id)}">${m.role === "admin" ? "Remove admin" : "Make admin"}</button>` : ""}</td></tr>`; }).join("")}
       </tbody></table></div></div>
     <div class="panel"><div class="head"><h2>Invite players</h2><p class="note">An invited email gets straight in. Anyone else who signs in has to wait for your approval.</p></div>
       <form id="inv-form" class="filters"><label style="flex:1 1 16rem">Email<input id="inv-email" type="email" required placeholder="friend@example.com"></label><button type="submit">Add invite</button></form>
@@ -804,6 +937,10 @@ async function renderAdmin(el) {
     const m = S.members.find((x) => x.id === b.dataset.view);
     S.viewUid = m.id === S.user.uid ? null : m.id; S.viewName = m.name; S.openRound = null;
     await loadRecord(); S.tab = "home"; renderAll(); window.scrollTo(0, 0);
+  });
+  el.querySelectorAll("[data-import]").forEach((b) => b.onclick = () => {
+    S.importFor = S.members.find((x) => x.id === b.dataset.import); S.importRows = null; S.importText = "";
+    go("import");
   });
   $("inv-form").onsubmit = (e) => {
     e.preventDefault();

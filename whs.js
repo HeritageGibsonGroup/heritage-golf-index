@@ -101,16 +101,25 @@ function indexFrom(win) {
 }
 
 // The whole record: every round's numbers, each index revision, and the scores in the current index.
-export function buildHistory(roundsIn, today) {
+// Rounds imported from GHIN (src "ghin") keep the differential GHIN gave them (ghinDiff; for a 9-hole score,
+// the 18-hole differential GHIN shows). opts.ghinLow = { date, value }: the Low H.I. GHIN showed, used for the caps.
+export function buildHistory(roundsIn, today, opts) {
+  opts = opts || {};
   const rounds = roundsIn.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0));
   const calc = {}, entries = [], revisions = [];
+  // A player who brought 20 or more GHIN scores had a full record before: the partial indexes worked out
+  // while the first 19 imported scores are counted in are not real ones, so they don't set the low or show as history.
+  const fromGhin = (r) => r.ghinDiff != null;
+  const fullImport = rounds.filter(fromGhin).length >= 20;
+  const lowList = () => revisions.filter((x) => !x.seed).concat(opts.ghinLow && opts.ghinLow.value != null ? [{ date: opts.ghinLow.date, value: opts.ghinLow.value }] : []);
   let pending9 = null, lastWin = null;
   for (const r of rounds) {
     const hiAtPlay = lastRevisionBefore(revisions, r.date);
     const info = Object.assign(calcRound(r, hiAtPlay), { hiAtPlay, diff: null, note: "", esr: 0 });
     calc[r.id] = info;
     let diff;
-    if (info.holes === 18) diff = r1(info.diffRaw);
+    if (fromGhin(r)) { diff = r1(r.ghinDiff); info.note = "Imported from GHIN, with the differential GHIN calculated."; }
+    else if (info.holes === 18) diff = r1(info.diffRaw);
     else if (hiAtPlay != null) { info.expected = r1(expected9(hiAtPlay)); diff = r1(info.diffRaw + expected9(hiAtPlay)); info.note = `9 holes + expected ${info.expected.toFixed(1)} for the other nine`; }
     else if (pending9) {
       diff = r1(pending9.raw + info.diffRaw);
@@ -125,7 +134,8 @@ export function buildHistory(roundsIn, today) {
     info.diff = diff;
     entries.push({ id: r.id, date: r.date, diff, adj: 0 });
     // Exceptional score reduction (Rule 5.9): 7.0+ better than the index -> -1.0, 10.0+ -> -2.0 on the last 20.
-    if (hiAtPlay != null) {
+    // (not for GHIN imports: GHIN already handled those, and the index at play isn't known here)
+    if (hiAtPlay != null && !fromGhin(r)) {
       const gap = hiAtPlay - diff, esr = gap >= 10 ? -2 : gap >= 7 ? -1 : 0;
       if (esr) { entries.slice(-20).forEach((e) => { e.adj += esr; }); info.esr = esr; }
     }
@@ -135,8 +145,8 @@ export function buildHistory(roundsIn, today) {
     lastWin = { win, res };
     let value = res.value, cap = null, low = null;
     // Soft and hard caps (Rule 5.8), once there are 20 scores in the record.
-    if (entries.length >= 20) {
-      low = lowIndex(revisions, r.date, false);
+    if (entries.length >= 20 || (opts.ghinLow && fromGhin(r))) {
+      low = lowIndex(lowList(), r.date, false);
       if (low != null) {
         const soft = low + 3, hard = low + 5;
         if (value > soft) { value = r1(soft + (value - soft) / 2); cap = "soft"; }
@@ -144,17 +154,19 @@ export function buildHistory(roundsIn, today) {
       }
     }
     value = Math.min(54, value);
-    info.hiAfter = value;
+    const seed = fullImport && entries.length < 20;
+    if (!seed) info.hiAfter = value;
     // An index is revised once a day: a later round on the same day replaces that day's revision.
     if (revisions.length && revisions[revisions.length - 1].date === r.date) revisions.pop();
-    revisions.push({ date: r.date, value, raw: res.value, cap, low, roundId: r.id });
+    revisions.push({ date: r.date, value, raw: res.value, cap, low, roundId: r.id, seed });
   }
-  const current = revisions.length ? revisions[revisions.length - 1] : null;
+  const real = revisions.filter((x) => !x.seed);
+  const current = real.length ? real[real.length - 1] : null;
   const t = today || new Date().toISOString().slice(0, 10);
   const counting = lastWin ? lastWin.win.map((e) => ({ ...e, counts: lastWin.res.ids.has(e.id) })) : entries.map((e) => ({ ...e, counts: false }));
   return {
-    calc, revisions, entries, current,
-    low: entries.length >= 20 ? lowIndex(revisions, t, true) : null,
+    calc, revisions: real, entries, current,
+    low: entries.length >= 20 || opts.ghinLow ? lowIndex(lowList(), t, true) : null,
     counting, take: lastWin ? lastWin.res.take : 0, adj: lastWin ? lastWin.res.adj : 0,
     pending9,
     indexOn: (date) => lastRevisionBefore(revisions, date),
