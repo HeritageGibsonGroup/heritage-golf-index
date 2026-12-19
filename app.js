@@ -1,6 +1,24 @@
-import { store, DEMO } from "./store.js?v=4";
-import * as W from "./whs.js?v=4";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=4";
+import { store, DEMO } from "./store.js?v=5";
+import * as W from "./whs.js?v=5";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=5";
+
+// ---------- version ----------
+// Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
+const APP_VERSION = 5;
+const APP_DATE = "Dec 19, 2026";
+document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
+// Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
+async function checkForUpdate() {
+  try {
+    const html = await (await fetch(`index.html?check=${Date.now()}`, { cache: "no-store" })).text();
+    const m = html.match(/app\.js\?v=(\d+)/);
+    if (m && +m[1] > APP_VERSION) document.getElementById("update-band").hidden = false;
+  } catch (e) { /* offline: try again later */ }
+}
+document.getElementById("update-reload").onclick = () => location.reload();
+checkForUpdate();
+// phones keep the page open for days: check again whenever the app comes back on screen
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForUpdate(); });
 
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);

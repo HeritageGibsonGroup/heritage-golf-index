@@ -35,6 +35,9 @@ header .wrap { padding-block: 20px 18px; display: grid; gap: 16px }
 .eyebrow { font: 600 13px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; opacity: .8 }
 h1 { font: 700 clamp(28px, 6vw, 46px)/1 var(--display); margin: 6px 0 0; text-transform: uppercase; letter-spacing: .02em }
 #who { font-size: 15px; opacity: .95 }
+#update-band { background: var(--green-ink, #fff); color: var(--ink); border-bottom: 2px solid var(--sand); text-align: center; font-size: 15px; padding: 8px 12px }
+#update-band button { margin-left: 10px }
+footer.ver { color: var(--muted); font-size: 13px; padding-block: 18px 28px; text-align: center }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
 .tile { background: var(--tile); color: var(--ink); border-radius: 4px; padding: 12px 14px; display: grid; gap: 2px; align-content: start }
 .tile .k { font: 600 12px/1.2 var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--muted) }
@@ -176,6 +179,7 @@ table.sc { width: 100%; min-width: 520px; border-collapse: collapse }
 </head>
 <body>
 <div id="demo-band" hidden>Demo mode: nothing is shared, and everything is saved only in this browser.</div>
+<div id="update-band" role="status" hidden>A newer version of the app is available. <button type="button" class="small" id="update-reload">Reload</button></div>
 <header class="band">
   <div class="wrap">
     <div class="top">
@@ -190,8 +194,9 @@ table.sc { width: 100%; min-width: 520px; border-collapse: collapse }
   <div id="gate"><p class="empty">Loading…</p></div>
   <div id="app" hidden></div>
 </main>
+<footer class="ver wrap" id="ver"></footer>
 <div id="toast" role="status" hidden></div>
 <noscript><p class="empty">This site needs JavaScript.</p></noscript>
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>
