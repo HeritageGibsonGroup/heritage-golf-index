@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=9";
-import * as W from "./whs.js?v=9";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=9";
+import { store, DEMO } from "./store.js?v=10";
+import * as W from "./whs.js?v=10";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=10";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -238,6 +238,13 @@ function renderDevice(el) {
     <p class="note">This also changes a PIN you set before. Avoid easy ones like 123456 or your birthday. Forgot it later? Use <b>Forgot PIN?</b> on the sign-in page.</p>
   </div>
   <div class="panel stack" style="max-width:640px">
+    <h2>Your tees</h2>
+    <p>Men and women play the same tee boxes, but with different course ratings and slopes. Choose yours, and <b>Post a score</b> offers only your tees.</p>
+    <div class="seg" role="group" aria-label="Your tees">${["men", "women", "all"].map((k) => `<button type="button" data-myratings="${k}" aria-pressed="${ratingsOf(S.me) === k}">${RATINGS_LABEL[k]}</button>`).join("")}</div>
+    <p class="msg" id="d-rmsg" role="status"></p>
+    <p class="note">A course with only one set of ratings always shows all its tees.</p>
+  </div>
+  <div class="panel stack" style="max-width:640px">
     <h2>Use the site on another device</h2>
     <p>Your rounds are saved online, so every phone, tablet and computer you sign in on shows the same record.</p>
     <h3>If you use Google to sign in</h3>
@@ -254,6 +261,15 @@ function renderDevice(el) {
     <p class="note">The link works only once and expires, so use it soon. You'll stay signed in on this device too.</p>
   </div></div>`;
   $("d-back").onclick = () => go("home");
+  el.querySelectorAll("[data-myratings]").forEach((b) => b.onclick = async () => {
+    const v = b.dataset.myratings;
+    try {
+      await store.updateMember(S.user.uid, { ratings: v }); S.me.ratings = v; S.teeTab = null;
+      if (S.form && !S.form.id) S.form = null; // a new score form starts again with the right tees
+      el.querySelectorAll("[data-myratings]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      $("d-rmsg").textContent = v === "all" ? "Saved. Post a score shows every set of tees." : `Saved. Post a score shows ${RATINGS_LABEL[v].toLowerCase()} tees.`;
+    } catch (e) { $("d-rmsg").textContent = "Couldn't save: " + (e.message || e.code); }
+  });
   $("d-pinform").onsubmit = async (ev) => {
     ev.preventDefault();
     const p = $("d-pin").value.trim(), p2 = $("d-pin2").value.trim();
@@ -431,13 +447,16 @@ function renderHome(el) {
     <p class="note fine">Calculated under the USGA Rules of Handicapping (World Handicap System): best differentials of the last 20, net double bogey, 9-hole scores, exceptional score reduction, and soft and hard caps. Playing conditions (PCC) are not applied. This is an unofficial index for friendly play, not a GHIN Handicap Index.</p>
   </div>`;
   $("ch-course").onchange = (e) => { S.homeCourse = e.target.value; renderHome(el); };
+  wireTeeTabs(el, () => renderHome(el));
 }
 function courseHandicapTable(c, hi) {
   if (!c) return `<p class="empty">No courses yet.</p>`;
   if (hi == null) return `<p class="note">Course handicaps show here once you have an index.</p>`;
   const par18 = c.pars ? sum(c.pars) : null, parF = c.pars ? sum(c.pars.slice(0, 9)) : null, parB = c.pars ? sum(c.pars.slice(9)) : null;
-  const rows = (c.tees || []).map((t) => `<tr><td>${esc(t.name)}</td><td class="num">${t.yards || ""}</td><td class="num"><b>${chTxt(W.courseHandicap(hi, t.slope, t.rating, par18 ?? t.par, 18))}</b></td><td class="num">${chTxt(W.courseHandicap(hi, t.fSlope, t.fRating, parF, 9))}</td><td class="num">${chTxt(W.courseHandicap(hi, t.bSlope, t.bRating, parB, 9))}</td></tr>`).join("");
-  return `<div class="table-scroll"><table class="hc-table"><thead><tr><th>Tees</th><th class="num">Yards</th><th class="num">18 holes</th><th class="num">Front 9</th><th class="num">Back 9</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note" style="margin-top:8px">For Handicap Index ${idx(hi)}. Strokes you receive, before any handicap allowance for the format.</p>`;
+  // a player who chose men's or women's sees just those; anyone else gets the Men's / Women's tabs
+  const tt = ratingsOf(teeMember()) === "all" ? teeTabs(c) : { html: "", tees: teesFor(c), women: ratingsOf(teeMember()) === "women" };
+  const rows = tt.tees.map((t) => `<tr><td>${esc(teeName(t, tt.women))}</td><td class="num">${t.yards || ""}</td><td class="num"><b>${chTxt(W.courseHandicap(hi, t.slope, t.rating, par18 ?? t.par, 18))}</b></td><td class="num">${chTxt(W.courseHandicap(hi, t.fSlope, t.fRating, parF, 9))}</td><td class="num">${chTxt(W.courseHandicap(hi, t.bSlope, t.bRating, parB, 9))}</td></tr>`).join("");
+  return `${tt.html}<div class="table-scroll"><table class="hc-table"><thead><tr><th>Tees</th><th class="num">Yards</th><th class="num">18 holes</th><th class="num">Front 9</th><th class="num">Back 9</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note" style="margin-top:8px">For Handicap Index ${idx(hi)}. Strokes you receive, before any handicap allowance for the format.</p>`;
 }
 
 // ---------- rounds ----------
@@ -501,18 +520,52 @@ function roundDetail(r, c) {
 }
 
 // ---------- post a score ----------
+// Men's or women's ratings: a player picks once (PIN & devices) or the admin sets it. Women's tees are named "... (Women)".
+// A course with only one kind of ratings shows all its tees.
+const WOMEN_RE = /\s*\((women|ladies)\)\s*$/i;
+const isWomensTee = (t) => WOMEN_RE.test((t && t.name) || "");
+const ratingsOf = (m) => (m && (m.ratings === "men" || m.ratings === "women") ? m.ratings : "all");
+const teeMember = () => recordMember() || S.me;
+function teesFor(co, m = teeMember()) {
+  const all = (co && co.tees) || [], r = ratingsOf(m);
+  if (r === "all") return all;
+  const mine = all.filter((t) => isWomensTee(t) === (r === "women"));
+  return mine.length ? mine : all;
+}
+// a woman sees "Red", not "Red (Women)"; the round still records the full tee name
+const teeLabel = (t, m = teeMember()) => (ratingsOf(m) === "women" ? t.name.replace(WOMEN_RE, "") : t.name);
+const RATINGS_LABEL = { all: "All tees", men: "Men's", women: "Women's" };
+// Men's / Women's tabs over a course's tee table when it has both; opens on the player's own (men's if not chosen)
+function teeTabs(co, m = teeMember()) {
+  const all = (co && co.tees) || [], wt = all.filter(isWomensTee), mt = all.filter((t) => !isWomensTee(t));
+  if (!wt.length || !mt.length) return { html: "", tees: all, women: false };
+  const pick = S.teeTab || (ratingsOf(m) === "women" ? "women" : "men");
+  return {
+    html: `<div class="seg teetabs" role="tablist" aria-label="Ratings">${[["men", "Men's tees"], ["women", "Women's tees"]].map(([k, l]) => `<button type="button" role="tab" data-teetab="${k}" aria-selected="${pick === k}" aria-pressed="${pick === k}">${l}</button>`).join("")}</div>`,
+    tees: pick === "women" ? wt : mt, women: pick === "women",
+  };
+}
+const teeName = (t, women) => (women ? t.name.replace(WOMEN_RE, "") : t.name);
+// the Post a score tee list: men's and women's in separate groups when both are on offer
+function teeOptions(tees, cur) {
+  const opt = (t, women) => `<option value="${esc(t.name)}" ${t.name === cur ? "selected" : ""}>${esc(women ? teeName(t, true) : teeLabel(t))}</option>`;
+  const wt = tees.filter(isWomensTee), mt = tees.filter((t) => !isWomensTee(t));
+  if (!wt.length || !mt.length) return tees.map((t) => opt(t, false)).join("");
+  return `<optgroup label="Men's tees">${mt.map((t) => opt(t, false)).join("")}</optgroup><optgroup label="Women's tees">${wt.map((t) => opt(t, true)).join("")}</optgroup>`;
+}
+function wireTeeTabs(el, rerender) { el.querySelectorAll("[data-teetab]").forEach((b) => b.onclick = () => { S.teeTab = b.dataset.teetab; rerender(); }); }
 function newForm() {
   const co = courseById(HOME_COURSE_ID) || sortedCourses()[0];
   let mode = "holes";
   try { if (localStorage.getItem("hgit-post-mode") === "total") mode = "total"; } catch (e) {}
   const f = { id: null, createdAt: null, date: todayIso(), courseId: co ? co.id : "", tee: "", side: "18", mode, rating: null, slope: null, par: null, scores: [], total: null, nines: [null, null] };
-  if (co) { const white = (co.tees || []).find((t) => t.name === "White"); f.tee = (teeFor(co) || white || (co.tees || [])[0] || {}).name || ""; }
+  if (co) { const list = teesFor(co), white = list.find((t) => teeLabel(t) === "White"); f.tee = (teeFor(co) || white || list[0] || {}).name || ""; }
   applyTee(f);
   return f;
 }
 // the tees last chosen at each course, remembered on this device (still offered only if the course has them)
 function savedTees() { try { return JSON.parse(localStorage.getItem("hgit-post-tees") || "{}") || {}; } catch (e) { return {}; } }
-function teeFor(co) { const name = co && savedTees()[co.id]; return name ? (co.tees || []).find((t) => t.name === name) || null : null; }
+function teeFor(co) { const name = co && savedTees()[co.id]; return name ? teesFor(co).find((t) => t.name === name) || null : null; }
 function rememberTee(courseId, tee) { try { localStorage.setItem("hgit-post-tees", JSON.stringify({ ...savedTees(), [courseId]: tee })); } catch (e) {} }
 function formFromRound(r) {
   return { id: r.id, createdAt: r.createdAt, date: r.date, courseId: r.courseId, courseName: r.courseName, tee: r.tee, side: r.side, mode: r.scores ? "holes" : "total", rating: r.rating, slope: r.slope, par: r.par, scores: r.scores ? r.scores.slice() : [], total: r.scores ? null : r.ags, nines: r.nines ? r.nines.slice() : [null, null], pars: r.pars, hcp: r.hcp };
@@ -556,13 +609,15 @@ function renderPost(el) {
     <tr class="static"><th scope="row">Max score</th>${range.slice(a, b).map((_, k) => `<td id="mx-${a + k}">${c.maxes ? c.maxes[a + k] : ""}</td>`).join("")}<td class="tot"></td></tr>
     <tr><th scope="row">Your score</th>${range.slice(a, b).map((_, k) => `<td><input class="cell" data-i="${a + k}" inputmode="numeric" pattern="[0-9]*" maxlength="2" aria-label="Hole ${range[a + k] + 1} score" value="${f.scores[a + k] ?? ""}"></td>`).join("")}<td class="tot" id="sub-${a}">—</td></tr>
   </tbody></table></div>`;
-  const tees = co ? co.tees || [] : [];
+  let tees = teesFor(co);
+  // editing a round posted from tees that aren't in this player's list: keep them on offer
+  if (co && f.tee && !tees.some((t) => t.name === f.tee)) { const cur = (co.tees || []).find((t) => t.name === f.tee); if (cur) tees = [...tees, cur]; }
   el.innerHTML = `<div class="wrap pane"><div class="head"><h2>${f.id ? "Edit round" : "Post a score"}</h2>${f.id ? `<button class="ghost" id="p-cancel">Cancel edit</button>` : ""}</div>
     <form id="p-form" novalidate autocomplete="off">
       <div class="panel entry-top">
         <label>Date<input id="p-date" type="date" max="${todayIso()}" value="${esc(f.date)}" required></label>
         <label>Course<select id="p-course">${sortedCourses().map((x) => `<option value="${esc(x.id)}" ${x.id === f.courseId ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-        <label>Tees<select id="p-tee">${tees.map((t) => `<option ${t.name === f.tee ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>
+        <label>Tees<select id="p-tee">${teeOptions(tees, f.tee)}</select></label>
         <label>Holes<select id="p-side">${Object.entries(SIDE).map(([k, v]) => `<option value="${k}" ${k === f.side ? "selected" : ""}>${v}</option>`).join("")}</select></label>
         <label>Course rating<input id="p-rating" type="number" step="0.1" inputmode="decimal" value="${f.rating ?? ""}"></label>
         <label>Slope<input id="p-slope" type="number" inputmode="numeric" value="${f.slope ?? ""}"></label>
@@ -594,7 +649,7 @@ function renderPost(el) {
     </form></div>`;
   const rerender = () => renderPost(el);
   $("p-date").onchange = (e) => { f.date = e.target.value; rerender(); };
-  $("p-course").onchange = (e) => { f.courseId = e.target.value; const c2 = courseById(f.courseId); f.tee = (teeFor(c2) || (c2.tees || []).find((t) => t.name === f.tee) || (c2.tees || [])[0] || {}).name || ""; f.scores = []; applyTee(f); rerender(); };
+  $("p-course").onchange = (e) => { f.courseId = e.target.value; const c2 = courseById(f.courseId), list = teesFor(c2); f.tee = (teeFor(c2) || list.find((t) => t.name === f.tee) || list[0] || {}).name || ""; f.scores = []; applyTee(f); rerender(); };
   $("p-tee").onchange = (e) => { f.tee = e.target.value; rememberTee(f.courseId, f.tee); applyTee(f); rerender(); };
   $("p-side").onchange = (e) => { f.side = e.target.value; f.scores = []; f.nines = [null, null]; f.total = null; applyTee(f); rerender(); };
   $("p-rating").oninput = (e) => { f.rating = numOrNull(e.target.value); updateTotals(); };
@@ -717,12 +772,14 @@ function renderCourses(el) {
   if (open) {
     const hi = S.hist.current ? S.hist.current.value : null;
     const par = open.pars ? sum(open.pars) : null;
-    const rows = (open.tees || []).map((t) => `<tr><td>${esc(t.name)}</td><td class="num">${t.yards || ""}</td><td class="num">${num1(t.rating)} / ${t.slope ?? "—"}</td><td class="num">${t.fRating != null ? `${num1(t.fRating)} / ${t.fSlope}` : "—"}</td><td class="num">${t.bRating != null ? `${num1(t.bRating)} / ${t.bSlope}` : "—"}</td><td class="num">${chTxt(W.courseHandicap(hi, t.slope, t.rating, par, 18))}</td></tr>`).join("");
+    const tt = teeTabs(open), shown = tt.tees;
+    const rows = shown.map((t) => `<tr><td>${esc(teeName(t, tt.women))}</td><td class="num">${t.yards || ""}</td><td class="num">${num1(t.rating)} / ${t.slope ?? "—"}</td><td class="num">${t.fRating != null ? `${num1(t.fRating)} / ${t.fSlope}` : "—"}</td><td class="num">${t.bRating != null ? `${num1(t.bRating)} / ${t.bSlope}` : "—"}</td><td class="num">${chTxt(W.courseHandicap(hi, t.slope, t.rating, par, 18))}</td></tr>`).join("");
     el.innerHTML = `<div class="wrap pane"><div class="head"><button class="ghost" id="c-back">← All courses</button>${isAdmin() ? `<span>${open.id === HOME_COURSE_ID ? `<button class="ghost" id="c-ratings">Load latest ratings</button> ` : ""}<button class="ghost" id="c-edit">Edit course</button> <button class="ghost danger" id="c-del">Delete</button></span>` : ""}</div>
       <div class="panel"><h2>${esc(open.name)}</h2><p class="note">${par ? `Par ${par}` : "No hole pars on file: scores can be entered as a total only."}</p>
-      <div class="table-scroll"><table class="hc-table"><thead><tr><th>Tees</th><th class="num">Yards</th><th class="num">18: rating / slope</th><th class="num">Front 9</th><th class="num">Back 9</th><th class="num">Your course hcp</th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${open.pars ? `<h3 style="margin-top:16px">Holes</h3><div class="table-scroll"><table class="par-view"><tr><th>Hole</th>${open.pars.map((_, i) => `<td>${i + 1}</td>`).join("")}</tr><tr><th>Par</th>${open.pars.map((p) => `<td>${p}</td>`).join("")}</tr>${open.hcp ? `<tr><th>Stroke index${(open.tees || []).some((t) => t.hcp) ? " (other tees)" : ""}</th>${open.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>` : ""}${(open.tees || []).filter((t) => t.hcp).map((t) => `<tr><th>Stroke index (${esc(t.name)})</th>${t.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>`).join("")}</table></div>` : ""}
+      ${tt.html}<div class="table-scroll"><table class="hc-table"><thead><tr><th>Tees</th><th class="num">Yards</th><th class="num">18: rating / slope</th><th class="num">Front 9</th><th class="num">Back 9</th><th class="num">Your course hcp</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${open.pars ? `<h3 style="margin-top:16px">Holes</h3><div class="table-scroll"><table class="par-view"><tr><th>Hole</th>${open.pars.map((_, i) => `<td>${i + 1}</td>`).join("")}</tr><tr><th>Par</th>${open.pars.map((p) => `<td>${p}</td>`).join("")}</tr>${open.hcp && shown.some((t) => !t.hcp) ? `<tr><th>Stroke index${shown.some((t) => t.hcp) ? " (other tees)" : ""}</th>${open.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>` : ""}${shown.filter((t) => t.hcp).map((t) => `<tr><th>Stroke index (${esc(teeName(t, tt.women))})</th>${t.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>`).join("")}</table></div>` : ""}
       </div></div>`;
+    wireTeeTabs(el, () => renderCourses(el));
     $("c-back").onclick = () => { S.courseOpen = null; renderCourses(el); };
     if ($("c-edit")) $("c-edit").onclick = () => { S.courseEdit = JSON.parse(JSON.stringify(open)); renderCourses(el); };
     if ($("c-ratings")) $("c-ratings").onclick = async () => {
@@ -907,10 +964,18 @@ function importRound(row, uid, n) {
 }
 // Scores staged on an invite wait there until the person first signs in; their app then copies them into their record.
 const stagedOf = (inv) => Object.entries((inv && inv.rounds) || {}).map(([id, r]) => ({ id, ...r }));
+// a small "Tees: Men's / Women's / All tees" picker for the admin's players and invites lists
+function ratingsSelect(attr, id, cur) {
+  const v = ratingsOf({ ratings: cur });
+  return `<label class="sub ratings-pick">Tees <select ${attr}="${esc(id)}" aria-label="Tees for ${esc(id)}">${["all", "men", "women"].map((k) => `<option value="${k}" ${k === v ? "selected" : ""}>${RATINGS_LABEL[k]}</option>`).join("")}</select></label>`;
+}
 async function copyStaged() {
   let inv = null;
   try { inv = await store.getInvite(S.user.email); } catch (e) { return; }
-  if (!inv || !inv.rounds) return;
+  if (!inv) return;
+  // men's or women's tees, if the admin chose for them on the invitation
+  if (inv.ratings && !S.me.ratings) { await store.updateMember(S.user.uid, { ratings: inv.ratings }); S.me.ratings = inv.ratings; }
+  if (!inv.rounds) return;
   const have = new Set((await store.listRounds(S.user.uid)).map((r) => r.id));
   for (const r of stagedOf(inv)) if (!have.has(r.id)) await store.saveRound(S.user.uid, { ...r, uid: S.user.uid });
   if (inv.ghinLow && !S.me.ghinLow) { await store.updateMember(S.user.uid, { ghinLow: inv.ghinLow }); S.me.ghinLow = inv.ghinLow; }
@@ -1023,18 +1088,23 @@ async function renderAdmin(el) {
     ${pending.length ? `<div class="panel attention"><h2>Waiting for approval</h2><div class="table-scroll"><table class="hc-table"><tbody>${pending.map((m) => `<tr><td><b>${esc(m.name)}</b><div class="sub">${esc(m.email)}</div></td><td class="num"><button class="small" data-approve="${esc(m.id)}">Approve</button> <button class="ghost small" data-decline="${esc(m.id)}">Decline</button></td></tr>`).join("")}</tbody></table></div></div>` : ""}
     <div class="panel"><div class="head"><h2>Players</h2><p class="note">${S.members.filter((m) => m.status === "approved").length} with access</p></div>
       <div class="table-scroll"><table class="hc-table"><thead><tr><th>Player</th><th class="num">Index</th><th class="num">Rounds</th><th>Last played</th><th></th></tr></thead><tbody>
-      ${others.map((m) => { const st = S.memberStats[m.id]; const me = m.id === S.user.uid; return `<tr class="${m.status !== "approved" ? "dim" : ""}"><td><b>${esc(m.name)}</b>${m.role === "admin" ? ` <span class="chip">Admin</span>` : ""}${m.status !== "approved" ? ` <span class="chip">No access</span>` : ""}<div class="sub">${esc(m.email)}</div></td><td class="num">${st ? idx(st.hi) : ""}</td><td class="num">${st ? st.n : ""}</td><td>${st && st.last ? fmtDate(st.last) : ""}</td>
+      ${others.map((m) => { const st = S.memberStats[m.id]; const me = m.id === S.user.uid; return `<tr class="${m.status !== "approved" ? "dim" : ""}"><td><b>${esc(m.name)}</b>${m.role === "admin" ? ` <span class="chip">Admin</span>` : ""}${m.status !== "approved" ? ` <span class="chip">No access</span>` : ""}<div class="sub">${esc(m.email)}</div>${m.status === "approved" ? ratingsSelect("data-ratings", m.id, m.ratings) : ""}</td><td class="num">${st ? idx(st.hi) : ""}</td><td class="num">${st ? st.n : ""}</td><td>${st && st.last ? fmtDate(st.last) : ""}</td>
         <td class="num nowrap">${m.status === "approved" ? `<button class="ghost small" data-view="${esc(m.id)}">View</button> <button class="ghost small" data-import="${esc(m.id)}">Import scores</button>` : ""}${me ? "" : m.status === "approved" ? ` <button class="link" data-block="${esc(m.id)}">Remove access</button>` : ` <button class="link" data-approve="${esc(m.id)}">Restore access</button>`}${!me && m.status === "approved" ? ` <button class="link" data-role="${esc(m.id)}">${m.role === "admin" ? "Remove admin" : "Make admin"}</button>` : ""}</td></tr>`; }).join("")}
       </tbody></table></div></div>
     <div class="panel"><div class="head"><h2>Invite players</h2><p class="note">An invited email gets straight in. Anyone else who signs in has to wait for your approval.</p></div>
       <form id="inv-form" class="filters"><label style="flex:1 1 16rem">Email<input id="inv-email" type="email" required placeholder="friend@example.com"></label><button type="submit">Add invite</button></form>
       <p class="msg" id="inv-msg" role="status"></p>
-      ${S.invites.length ? `<div class="table-scroll"><table class="hc-table"><tbody>${S.invites.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((i) => `<tr class="${S.justInvited === i.email ? "counts" : ""}"><td>${esc(i.email)}</td><td>${joined.has(i.email) ? `<span class="chip counts-chip">Joined</span>` : `<span class="sub">Not signed in yet</span>${i.rounds && Object.keys(i.rounds).length ? ` <span class="chip">${Object.keys(i.rounds).length} scores waiting</span>` : ""}`}</td><td class="num nowrap">${joined.has(i.email) ? "" : `<a class="btnlink" href="${esc(inviteMailto(i.email))}">Email invitation</a> <button class="ghost small" data-copyinv="${esc(i.email)}">Copy invitation</button> <button class="ghost small" data-impinv="${esc(i.email)}">Import scores</button> `}<button class="link" data-uninvite="${esc(i.email)}">Remove</button></td></tr>`).join("")}</tbody></table></div>
+      ${S.invites.length ? `<div class="table-scroll"><table class="hc-table"><tbody>${S.invites.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((i) => `<tr class="${S.justInvited === i.email ? "counts" : ""}"><td>${esc(i.email)}</td><td>${joined.has(i.email) ? `<span class="chip counts-chip">Joined</span>` : `<span class="sub">Not signed in yet</span>${i.rounds && Object.keys(i.rounds).length ? ` <span class="chip">${Object.keys(i.rounds).length} scores waiting</span>` : ""}${ratingsSelect("data-invratings", i.email, i.ratings)}`}</td><td class="num nowrap">${joined.has(i.email) ? "" : `<a class="btnlink" href="${esc(inviteMailto(i.email))}">Email invitation</a> <button class="ghost small" data-copyinv="${esc(i.email)}">Copy invitation</button> <button class="ghost small" data-impinv="${esc(i.email)}">Import scores</button> `}<button class="link" data-uninvite="${esc(i.email)}">Remove</button></td></tr>`).join("")}</tbody></table></div>
       <p class="note" style="margin-top:8px"><b>Email invitation</b> opens a ready-to-send message in your email program. If nothing opens (or you use Gmail in a browser), use <b>Copy invitation</b> and paste it into an email or a text.</p>` : ""}
       <p class="note" style="margin-top:10px">Then send them the site's address: <b>${esc(location.origin + location.pathname)}</b></p>
     </div></div>`;
   const act = async (fn) => { try { await fn(); renderAdmin(el); } catch (e) { alert("Couldn't do that: " + (e.message || e.code)); } };
   el.querySelectorAll("[data-approve]").forEach((b) => b.onclick = () => act(() => store.updateMember(b.dataset.approve, { status: "approved" })));
+  el.querySelectorAll("select[data-ratings]").forEach((s) => s.onchange = () => act(async () => {
+    await store.updateMember(s.dataset.ratings, { ratings: s.value });
+    if (s.dataset.ratings === S.user.uid) { S.me.ratings = s.value; if (S.form && !S.form.id) S.form = null; }
+  }));
+  el.querySelectorAll("select[data-invratings]").forEach((s) => s.onchange = () => act(() => store.stageInvite(s.dataset.invratings, { ratings: s.value })));
   el.querySelectorAll("[data-decline]").forEach((b) => b.onclick = () => { if (confirm("Decline this request? They won't be able to use the site.")) act(() => store.updateMember(b.dataset.decline, { status: "disabled" })); });
   el.querySelectorAll("[data-block]").forEach((b) => b.onclick = () => { const m = S.members.find((x) => x.id === b.dataset.block); if (confirm(`Remove ${m.name}'s access? Their rounds are kept, and you can restore access later.`)) act(async () => { await store.updateMember(m.id, { status: "disabled" }); await store.deletePublic(m.id).catch(() => {}); }); });
   el.querySelectorAll("[data-role]").forEach((b) => b.onclick = () => { const m = S.members.find((x) => x.id === b.dataset.role); const mk = m.role !== "admin"; if (confirm(mk ? `Make ${m.name} an admin? They'll be able to approve players, see everyone's rounds and edit courses.` : `Remove ${m.name}'s admin rights?`)) act(() => store.updateMember(m.id, { role: mk ? "admin" : "player" })); });
