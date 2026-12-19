@@ -6,11 +6,12 @@
 //   invites/{email}           { email, createdAt }  (email in lower case)
 //   public/{uid}              summary every approved player can see: { name, hi, low, n, last, lastCourse, lastAgs, trend[], updatedAt }
 //   members/{uid}.following   uids this player follows (only they can read it)
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=10";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=11";
 
 export const DEMO = !FIREBASE_CONFIG || !FIREBASE_CONFIG.apiKey || FIREBASE_CONFIG.apiKey.startsWith("PASTE");
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const EMAIL_KEY = "hgit-signin-email";
+const PIN_MISMATCH = "That email and PIN don't match. First time here? Tap \"New here? Create your PIN\". Forgotten your PIN? Tap Forgot PIN?.";
 
 // ---------------- Firebase ----------------
 function firebaseStore() {
@@ -35,7 +36,7 @@ function firebaseStore() {
         else pendingLink = location.href;
         history.replaceState(null, "", location.pathname);
       }
-      A.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: (u.email || "").toLowerCase(), name: u.displayName || "" } : null));
+      A.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: (u.email || "").toLowerCase(), name: u.displayName || "", verified: !!u.emailVerified } : null));
     },
     // a sign-in link opened on a device that didn't ask for it is waiting for its email address
     linkPending() { return !!pendingLink; },
@@ -62,14 +63,37 @@ function firebaseStore() {
       catch (e) { if (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment") await A.signInWithRedirect(auth, p); else throw e; }
     },
     // PIN sign-in: Firebase's email-and-password sign-in, with a PIN of 6 or more digits as the password.
-    // A PIN can only be set by someone already signed in (by email link or Google), so it can't create an account.
+    // A new account made this way must confirm its email (one verification email) before the rules let it join.
+    async createPinAccount(email, pin) {
+      await ready;
+      let cred;
+      try { cred = await A.createUserWithEmailAndPassword(auth, email, pin); }
+      catch (e) {
+        if (e.code === "auth/email-already-in-use") throw new Error(`There's already an account for ${email}. Tap "I already have a PIN" and sign in. If you've never set a PIN (you used an email link or Google before), sign in with Google, or use Forgot PIN? to choose one.`);
+        if (e.code === "auth/invalid-email") throw new Error("That email address doesn't look right.");
+        if (e.code === "auth/network-request-failed") throw new Error("No connection. Check your internet and try again.");
+        throw new Error("Couldn't create the account: " + (e.message || e.code));
+      }
+      // the account exists and is signed in even if this email fails; the next screen can send it again
+      try { await A.sendEmailVerification(cred.user, { url: location.origin + location.pathname }); } catch (e) { console.warn("verification email", e); }
+    },
+    async resendVerification() { await ready; await A.sendEmailVerification(auth.currentUser, { url: location.origin + location.pathname }); },
+    // after the person taps the link: refresh the account and its token so the database sees the confirmed email
+    async checkVerified() {
+      await ready;
+      const u = auth.currentUser; if (!u) return false;
+      await u.reload();
+      if (!auth.currentUser.emailVerified) return false;
+      await auth.currentUser.getIdToken(true);
+      return true;
+    },
     async signInPin(email, pin) {
       await ready;
       try { await A.signInWithEmailAndPassword(auth, email, pin); }
       catch (e) {
         if (e.code === "auth/too-many-requests") throw new Error("Too many tries. Wait a few minutes, or use Forgot PIN.");
         if (e.code === "auth/network-request-failed") throw new Error("No connection. Check your internet and try again.");
-        throw new Error("That email and PIN don't match. If you haven't set a PIN yet, sign in with an email link or Google first, then set one under PIN & devices.");
+        throw new Error(PIN_MISMATCH);
       }
     },
     async setPin(pin) {
@@ -119,7 +143,7 @@ function demoStore() {
     s = { signedIn: false, members: { "demo-pat": { name: "Pat Example", email: "pat@example.com", status: "pending", role: "player", createdAt: Date.now() } }, rounds: {}, courses: {}, invites: {} };
   }
   const save = () => localStorage.setItem(KEY, JSON.stringify(s));
-  const ME = { uid: "demo-you", email: "you@example.com", name: "" };
+  const ME = { uid: "demo-you", email: "you@example.com", name: "", get verified() { return !s.unverified; }, set verified(v) { s.unverified = !v; } };
   let cb = null;
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const tick = () => new Promise((r) => setTimeout(r, 30));
@@ -130,8 +154,12 @@ function demoStore() {
     async finishLink() {},
     async google() { s.signedIn = true; save(); cb(ME); },
     async signOut() { s.signedIn = false; save(); cb(null); },
-    async signInPin(email, pin) { await tick(); if (!s.pins || s.pins[email] !== pin) throw new Error("That email and PIN don't match. If you haven't set a PIN yet, sign in with an email link or Google first, then set one under PIN & devices."); s.signedIn = true; save(); cb(ME); },
+    async signInPin(email, pin) { await tick(); if (!s.pins || s.pins[email] !== pin) throw new Error(PIN_MISMATCH); s.signedIn = true; save(); cb(ME); },
     async setPin(pin) { await tick(); (s.pins = s.pins || {})[ME.email] = pin; save(); },
+    // demo: a new PIN account waits on the confirm screen; "I've confirmed it" lets it through
+    async createPinAccount(email, pin) { await tick(); (s.pins = s.pins || {})[email] = pin; s.unverified = true; s.signedIn = true; save(); cb(ME); },
+    async resendVerification() { await tick(); },
+    async checkVerified() { await tick(); s.unverified = false; save(); return true; },
     async resetPin() { await tick(); },
     async getMember(uid) { await tick(); return s.members[uid] ? { id: uid, ...clone(s.members[uid]) } : null; },
     async createMember(uid, data) { s.members[uid] = { ...data, createdAt: Date.now() }; save(); },

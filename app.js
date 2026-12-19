@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=10";
-import * as W from "./whs.js?v=10";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=10";
+import { store, DEMO } from "./store.js?v=11";
+import * as W from "./whs.js?v=11";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=11";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -63,28 +63,50 @@ function showError(e) {
   setGate(`<div class="panel gate-card"><h2>Something went wrong</h2><p class="note">${esc(e && (e.message || e.code) || e)}</p><p><button id="g-retry">Try again</button></p></div>`);
   $("g-retry").onclick = () => location.reload();
 }
-function showSignIn() {
+// a PIN: 6-20 digits, not all one digit or a straight run, typed the same twice
+function pinProblem(p, p2) {
+  if (!/^\d{6,20}$/.test(p)) return "Use 6 or more digits (numbers only).";
+  if (/^(\d)\1+$/.test(p) || "01234567890123456789".includes(p) || "98765432109876543210".includes(p)) return "That PIN is too easy to guess. Try another.";
+  if (p !== p2) return "The two PINs don't match.";
+  return "";
+}
+function showSignIn(create) {
   setGate(`<div class="panel gate-card">
-    <h2>Sign in</h2>
-    <p class="note">This site is for invited players. Sign in with the email address you were invited with, or ask to join.</p>
-    <form id="g-pinform" class="stack">
-      <label>Email<input id="g-addr" type="email" autocomplete="username email" required placeholder="you@example.com"></label>
-      <label>PIN <span class="sub">(if you've set one)</span><input id="g-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="20"></label>
-      <div class="btns"><button type="submit">Sign in with PIN</button><button type="button" class="link" id="g-forgot">Forgot PIN?</button></div>
+    <h2>${create ? "Create your PIN" : "Sign in"}</h2>
+    <p class="note">${create ? "Use the email address you were invited with. We'll email you once to confirm it; after that you sign in with your email and PIN." : "This site is for invited players. Sign in with the email address you were invited with, or ask to join."}</p>
+    <form id="g-pinform" class="stack" autocomplete="on">
+      <label>Email<input id="g-addr" type="email" autocomplete="username email" required placeholder="you@example.com" value="${esc(S.signinEmail || "")}"></label>
+      ${create ? `<label>Choose a PIN <span class="sub">(6 or more digits)</span><input id="g-pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="20"></label>
+      <label>Type it again<input id="g-pin2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="20"></label>
+      <div class="btns"><button type="submit">Create account</button><button type="button" class="link" id="g-mode">I already have a PIN</button></div>`
+      : `<label>PIN<input id="g-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="20"></label>
+      <div class="btns"><button type="submit">Sign in</button><button type="button" class="link" id="g-forgot">Forgot PIN?</button></div>`}
     </form>
+    ${create ? "" : `<p style="margin:12px 0 0"><button class="ghost wide" id="g-mode">New here? Create your PIN</button></p>`}
     <div class="or"><span>or</span></div>
-    <button class="ghost wide" id="g-link">Email me a sign-in link</button>
-    <button class="ghost wide" id="g-google" style="margin-top:8px">Continue with Google</button>
+    <button class="ghost wide" id="g-google">Continue with Google</button>
     <p class="msg" id="g-msg" role="status"></p>
-    <p class="note">First time here? Use the email link or Google. Once you're in, you can set a PIN under <b>PIN &amp; devices</b>.</p>
+    <p class="note">Gmail or Google account? <b>Continue with Google</b> is quickest, with no PIN and no email. ${create ? "" : `Can't use either? <button class="link" id="g-link">Email me a sign-in link</button>.`}</p>
     ${DEMO ? `<p class="note demo-note">Demo mode: no email is sent. The link and Google buttons sign you in.</p>` : ""}
   </div>`);
   const addr = () => $("g-addr").value.trim().toLowerCase();
   const needAddr = () => { if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr())) return true; $("g-msg").textContent = "Type your email address first."; $("g-addr").focus(); return false; };
+  $("g-mode").onclick = () => { S.signinEmail = addr(); showSignIn(!create); };
+  $("g-google").onclick = async () => { try { await store.google(); } catch (e) { $("g-msg").textContent = "Google sign-in didn't finish: " + (e.message || e.code); } };
+  if (create) {
+    $("g-pinform").onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (!needAddr()) return;
+      const bad = pinProblem($("g-pin").value.trim(), $("g-pin2").value.trim()); if (bad) { $("g-msg").textContent = bad; return; }
+      $("g-msg").textContent = "Creating your account…";
+      try { await store.createPinAccount(addr(), $("g-pin").value.trim()); } catch (e) { $("g-msg").textContent = e.message; }
+    };
+    return;
+  }
   $("g-pinform").onsubmit = async (ev) => {
     ev.preventDefault();
     const pin = $("g-pin").value.trim();
-    if (!/^\d{6,}$/.test(pin)) { $("g-msg").textContent = pin ? "A PIN is 6 or more digits." : "Type your PIN, or use the email link or Google below."; return; }
+    if (!/^\d{6,}$/.test(pin)) { $("g-msg").textContent = pin ? "A PIN is 6 or more digits." : "Type your PIN. First time here? Tap \"New here? Create your PIN\"."; return; }
     $("g-msg").textContent = "Signing in…";
     try { await store.signInPin(addr(), pin); } catch (e) { $("g-msg").textContent = e.message; }
   };
@@ -99,9 +121,34 @@ function showSignIn() {
     const email = addr();
     $("g-msg").textContent = "Sending…";
     try { await store.sendLink(email); if (!DEMO) $("g-msg").textContent = `Check ${email} for a sign-in link and open it on this device. It may take a minute (check spam too).`; }
-    catch (e) { $("g-msg").textContent = "Couldn't send the link: " + (e.message || e.code); }
+    catch (e) { $("g-msg").textContent = e.code === "auth/quota-exceeded" ? "Too many sign-in emails have gone out today. Use your PIN or Google instead, or try again tomorrow." : "Couldn't send the link: " + (e.message || e.code); }
   };
-  $("g-google").onclick = async () => { try { await store.google(); } catch (e) { $("g-msg").textContent = "Google sign-in didn't finish: " + (e.message || e.code); } };
+}
+// A new PIN account confirms its email address once (Firebase's verification email) before it can join.
+function showVerify() {
+  setGate(`<div class="panel gate-card">
+    <h2>Confirm your email</h2>
+    <p>We sent a link to <b>${esc(S.user.email)}</b>. Open that email (on this or any device) and tap the link. Then come back here and tap <b>I've confirmed it</b>.</p>
+    <p class="note">It comes from a noreply@…firebaseapp.com address, so check your spam folder if it isn't there in a minute or two. You only do this once.</p>
+    <div class="btns"><button id="g-verified">I've confirmed it</button><button class="ghost" id="g-resend">Send it again</button></div>
+    <p class="msg" id="g-msg" role="status"></p>
+    <p><button class="link" id="g-out">Use a different email</button></p>
+  </div>`);
+  const check = async (quiet) => {
+    try {
+      if (await store.checkVerified()) { S.user.verified = true; document.removeEventListener("visibilitychange", onVis); return enter(); }
+      if (!quiet) $("g-msg").textContent = "Not confirmed yet. Tap the link in the email first, then try again.";
+    } catch (e) { if (!quiet) $("g-msg").textContent = "Couldn't check: " + (e.message || e.code); }
+  };
+  const onVis = () => { if (document.visibilityState === "visible" && $("g-verified")) check(true); };
+  document.addEventListener("visibilitychange", onVis);
+  $("g-verified").onclick = () => check(false);
+  $("g-resend").onclick = async () => {
+    $("g-msg").textContent = "Sending…";
+    try { await store.resendVerification(); $("g-msg").textContent = `Sent again to ${S.user.email}.`; }
+    catch (e) { $("g-msg").textContent = e.code === "auth/too-many-requests" ? "One was sent just now. Give it a few minutes (and check spam) before asking again." : "Couldn't send: " + (e.message || e.code); }
+  };
+  $("g-out").onclick = () => { document.removeEventListener("visibilitychange", onVis); store.signOut(); };
 }
 function showJoin() {
   setGate(`<div class="panel gate-card">
@@ -198,6 +245,7 @@ store.onAuth((u) => {
   S.user = u; S.me = null; S.viewUid = null; S.tab = "home";
   if (DEMO) $("demo-band").hidden = false;
   if (!u) return store.linkPending() ? showFinishLink() : showSignIn();
+  if (!u.verified) return showVerify();
   enter();
 }).catch(showError);
 
@@ -273,9 +321,7 @@ function renderDevice(el) {
   $("d-pinform").onsubmit = async (ev) => {
     ev.preventDefault();
     const p = $("d-pin").value.trim(), p2 = $("d-pin2").value.trim();
-    if (!/^\d{6,20}$/.test(p)) { $("d-pinmsg").textContent = "Use 6 or more digits (numbers only)."; return; }
-    if (/^(\d)\1+$/.test(p) || "01234567890123456789".includes(p) || "98765432109876543210".includes(p)) { $("d-pinmsg").textContent = "That PIN is too easy to guess. Try another."; return; }
-    if (p !== p2) { $("d-pinmsg").textContent = "The two PINs don't match."; return; }
+    const bad = pinProblem(p, p2); if (bad) { $("d-pinmsg").textContent = bad; return; }
     $("d-pinmsg").textContent = "Saving…";
     try { await store.setPin(p); $("d-pin").value = $("d-pin2").value = ""; $("d-pinmsg").textContent = `PIN saved. On any device, sign in with ${S.user.email} and your PIN.`; }
     catch (e) { $("d-pinmsg").textContent = e.message; }
@@ -894,10 +940,10 @@ function inviteMessage(email) {
     "You have been invited to join the Heritage Golf Index Tracker, where we keep our handicap indexes under the USGA rules.",
     "",
     `1. Open the site: ${siteUrl()}`,
-    `2. Sign in with "Continue with Google", or type ${email} and tap "Email me a sign-in link". Please use this email address: it's the one on the invitation.`,
-    "3. The sign-in link comes from a noreply@...firebaseapp.com address, so it may land in your spam folder. Open the link on the same phone or computer where you asked for it.",
+    `2. Tap "New here? Create your PIN", type ${email} and choose a PIN of 6 or more digits. Please use this email address: it's the one on the invitation. (If it's a Gmail or Google account, you can tap "Continue with Google" instead and skip step 3.)`,
+    "3. We'll email you a link to confirm your address, one time only. It comes from a noreply@...firebaseapp.com address, so check your spam folder if it isn't there in a minute or two. Tap the link, then go back to the site and tap \"I've confirmed it\".",
     "4. On an iPhone, open the site in Safari, then tap Share > Add to Home Screen to keep it handy.",
-    "5. Once you're in, tap \"PIN & devices\" at the top and choose a PIN. From then on you can sign in on any phone or computer with your email and PIN, with no email to wait for.",
+    "5. From then on, sign in on any phone or computer with your email and PIN. No more emails.",
     "",
     "After each round, use \"Post a score\". You'll have a handicap index once you've posted 3 scores.",
     "",
