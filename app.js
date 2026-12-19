@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=8";
-import * as W from "./whs.js?v=8";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=8";
+import { store, DEMO } from "./store.js?v=9";
+import * as W from "./whs.js?v=9";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=9";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -689,6 +689,28 @@ async function saveRound() {
 function flash(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { t.hidden = true; }, 4000); }
 
 // ---------- courses ----------
+// Bring the live Heritage course up to the ratings in courses.js: update tees with the same name, add missing ones,
+// keep any tees the admin added that aren't in the list (after the listed ones).
+const TEE_KEYS = ["yards", "rating", "slope", "fRating", "fSlope", "bRating", "bSlope", "hcp"];
+function mergeHeritage(live) {
+  const key = (n) => String(n || "").trim().toLowerCase();
+  const have = new Map((live.tees || []).map((t) => [key(t.name), t]));
+  const added = [], changed = [];
+  const tees = HERITAGE.tees.map((seed) => {
+    const old = have.get(key(seed.name));
+    have.delete(key(seed.name));
+    if (!old) { added.push(seed.name); return { ...seed }; }
+    const next = { ...old, ...seed, name: old.name };
+    if (!seed.hcp) delete next.hcp;
+    if (TEE_KEYS.some((k) => JSON.stringify(old[k] ?? null) !== JSON.stringify(next[k] ?? null))) changed.push(old.name);
+    return next;
+  });
+  const orderChanged = (live.tees || []).slice(0, tees.length).some((t, i) => key(t.name) !== key(tees[i].name));
+  const course = { ...live, tees: [...tees, ...have.values()] };
+  if (orderChanged && !added.length && !changed.length) changed.push("tee order");
+  return { course, added, changed };
+}
+
 function renderCourses(el) {
   if (S.courseEdit) return renderCourseForm(el);
   const open = S.courseOpen && courseById(S.courseOpen);
@@ -696,13 +718,21 @@ function renderCourses(el) {
     const hi = S.hist.current ? S.hist.current.value : null;
     const par = open.pars ? sum(open.pars) : null;
     const rows = (open.tees || []).map((t) => `<tr><td>${esc(t.name)}</td><td class="num">${t.yards || ""}</td><td class="num">${num1(t.rating)} / ${t.slope ?? "—"}</td><td class="num">${t.fRating != null ? `${num1(t.fRating)} / ${t.fSlope}` : "—"}</td><td class="num">${t.bRating != null ? `${num1(t.bRating)} / ${t.bSlope}` : "—"}</td><td class="num">${chTxt(W.courseHandicap(hi, t.slope, t.rating, par, 18))}</td></tr>`).join("");
-    el.innerHTML = `<div class="wrap pane"><div class="head"><button class="ghost" id="c-back">← All courses</button>${isAdmin() ? `<span><button class="ghost" id="c-edit">Edit course</button> <button class="ghost danger" id="c-del">Delete</button></span>` : ""}</div>
+    el.innerHTML = `<div class="wrap pane"><div class="head"><button class="ghost" id="c-back">← All courses</button>${isAdmin() ? `<span>${open.id === HOME_COURSE_ID ? `<button class="ghost" id="c-ratings">Load latest ratings</button> ` : ""}<button class="ghost" id="c-edit">Edit course</button> <button class="ghost danger" id="c-del">Delete</button></span>` : ""}</div>
       <div class="panel"><h2>${esc(open.name)}</h2><p class="note">${par ? `Par ${par}` : "No hole pars on file: scores can be entered as a total only."}</p>
       <div class="table-scroll"><table class="hc-table"><thead><tr><th>Tees</th><th class="num">Yards</th><th class="num">18: rating / slope</th><th class="num">Front 9</th><th class="num">Back 9</th><th class="num">Your course hcp</th></tr></thead><tbody>${rows}</tbody></table></div>
       ${open.pars ? `<h3 style="margin-top:16px">Holes</h3><div class="table-scroll"><table class="par-view"><tr><th>Hole</th>${open.pars.map((_, i) => `<td>${i + 1}</td>`).join("")}</tr><tr><th>Par</th>${open.pars.map((p) => `<td>${p}</td>`).join("")}</tr>${open.hcp ? `<tr><th>Stroke index${(open.tees || []).some((t) => t.hcp) ? " (other tees)" : ""}</th>${open.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>` : ""}${(open.tees || []).filter((t) => t.hcp).map((t) => `<tr><th>Stroke index (${esc(t.name)})</th>${t.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>`).join("")}</table></div>` : ""}
       </div></div>`;
     $("c-back").onclick = () => { S.courseOpen = null; renderCourses(el); };
     if ($("c-edit")) $("c-edit").onclick = () => { S.courseEdit = JSON.parse(JSON.stringify(open)); renderCourses(el); };
+    if ($("c-ratings")) $("c-ratings").onclick = async () => {
+      const { course, added, changed } = mergeHeritage(open);
+      if (!added.length && !changed.length) { flash("Heritage already has the latest ratings."); return; }
+      const lines = [added.length ? `Add ${added.length} tees: ${added.join(", ")}.` : "", changed.length ? `Update ${changed.length} tees: ${changed.join(", ")}.` : ""].filter(Boolean).join("\n");
+      if (!confirm(`${lines}\n\nTees not in the latest list are kept. Rounds already posted keep the ratings they were posted with.`)) return;
+      try { await store.saveCourse(course); await reloadCourses(); renderCourses(el); flash(`Ratings loaded: ${added.length} tees added, ${changed.length} updated.`); }
+      catch (e) { alert("Couldn't save: " + (e.message || e.code)); }
+    };
     if ($("c-del")) $("c-del").onclick = async () => {
       if (!confirm(`Delete ${open.name}? Rounds already posted there keep their ratings and stay in everyone's records.`)) return;
       try { await store.deleteCourse(open.id); await reloadCourses(); S.courseOpen = null; renderCourses(el); } catch (e) { alert("Couldn't delete: " + (e.message || e.code)); }
