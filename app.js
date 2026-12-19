@@ -1,6 +1,6 @@
-import { store, DEMO } from "./store.js?v=3";
-import * as W from "./whs.js?v=3";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=3";
+import { store, DEMO } from "./store.js?v=4";
+import * as W from "./whs.js?v=4";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=4";
 
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
@@ -442,7 +442,9 @@ function applyTee(f) {
   const co = courseById(f.courseId), t = co && (co.tees || []).find((x) => x.name === f.tee);
   const range = W.holeRange(f.side);
   f.pars = co && co.pars ? range.map((i) => co.pars[i]) : null;
-  f.hcp = co && co.hcp ? range.map((i) => co.hcp[i]) : null;
+  // a tee can have its own stroke indexes (for example forward tees); otherwise it uses the course's
+  const si = (t && t.hcp) || (co && co.hcp);
+  f.hcp = si ? range.map((i) => si[i]) : null;
   f.par = f.pars ? sum(f.pars) : null;
   f.rating = t ? (f.side === "18" ? t.rating : f.side === "F" ? t.fRating : t.bRating) ?? null : null;
   f.slope = t ? (f.side === "18" ? t.slope : f.side === "F" ? t.fSlope : t.bSlope) ?? null : null;
@@ -609,7 +611,7 @@ function renderCourses(el) {
     el.innerHTML = `<div class="wrap pane"><div class="head"><button class="ghost" id="c-back">← All courses</button>${isAdmin() ? `<span><button class="ghost" id="c-edit">Edit course</button> <button class="ghost danger" id="c-del">Delete</button></span>` : ""}</div>
       <div class="panel"><h2>${esc(open.name)}</h2><p class="note">${par ? `Par ${par}` : "No hole pars on file: scores can be entered as a total only."}</p>
       <div class="table-scroll"><table class="hc-table"><thead><tr><th>Tees</th><th class="num">Yards</th><th class="num">18: rating / slope</th><th class="num">Front 9</th><th class="num">Back 9</th><th class="num">Your course hcp</th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${open.pars ? `<h3 style="margin-top:16px">Holes</h3><div class="table-scroll"><table class="par-view"><tr><th>Hole</th>${open.pars.map((_, i) => `<td>${i + 1}</td>`).join("")}</tr><tr><th>Par</th>${open.pars.map((p) => `<td>${p}</td>`).join("")}</tr>${open.hcp ? `<tr><th>Stroke index</th>${open.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>` : ""}</table></div>` : ""}
+      ${open.pars ? `<h3 style="margin-top:16px">Holes</h3><div class="table-scroll"><table class="par-view"><tr><th>Hole</th>${open.pars.map((_, i) => `<td>${i + 1}</td>`).join("")}</tr><tr><th>Par</th>${open.pars.map((p) => `<td>${p}</td>`).join("")}</tr>${open.hcp ? `<tr><th>Stroke index${(open.tees || []).some((t) => t.hcp) ? " (other tees)" : ""}</th>${open.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>` : ""}${(open.tees || []).filter((t) => t.hcp).map((t) => `<tr><th>Stroke index (${esc(t.name)})</th>${t.hcp.map((p) => `<td>${p}</td>`).join("")}</tr>`).join("")}</table></div>` : ""}
       </div></div>`;
     $("c-back").onclick = () => { S.courseOpen = null; renderCourses(el); };
     if ($("c-edit")) $("c-edit").onclick = () => { S.courseEdit = JSON.parse(JSON.stringify(open)); renderCourses(el); };
@@ -649,7 +651,11 @@ function renderCourseForm(el) {
     <div><h3>Holes</h3><p class="note">Pars and stroke indexes (the "handicap" row on the card). Leave them all blank to allow total scores only.</p>
     <div class="table-scroll"><table class="par-table"><tr><th></th>${Array.from({ length: 18 }, (_, i) => `<th>${i + 1}</th>`).join("")}</tr>
       <tr><th scope="row">Par</th>${Array.from({ length: 18 }, (_, i) => `<td><input data-par="${i}" inputmode="numeric" maxlength="1" value="${c.pars ? c.pars[i] : ""}"></td>`).join("")}</tr>
-      <tr><th scope="row">Stroke index</th>${Array.from({ length: 18 }, (_, i) => `<td><input data-hcp="${i}" inputmode="numeric" maxlength="2" value="${c.hcp ? c.hcp[i] : ""}"></td>`).join("")}</tr></table></div></div>
+      <tr><th scope="row">Stroke index</th>${Array.from({ length: 18 }, (_, i) => `<td><input data-hcp="${i}" inputmode="numeric" maxlength="2" value="${c.hcp ? c.hcp[i] : ""}"></td>`).join("")}</tr>
+      ${(c.tees || []).map((t, ti) => t.hcp ? `<tr><th scope="row">SI: ${esc(t.name || "?")} <button type="button" class="link" data-rmsi="${ti}">Remove</button></th>${Array.from({ length: 18 }, (_, i) => `<td><input data-thcp="${ti}-${i}" inputmode="numeric" maxlength="2" value="${v(t.hcp[i])}"></td>`).join("")}</tr>` : "").join("")}
+    </table></div>
+    ${(c.tees || []).some((t) => !t.hcp && t.name) ? `<div class="filters" style="margin-top:8px"><label>Tees with their own stroke indexes<select id="cf-si-tee">${(c.tees || []).map((t, ti) => !t.hcp && t.name ? `<option value="${ti}">${esc(t.name)}</option>` : "").join("")}</select></label><button type="button" class="ghost small" id="cf-si-add">Add stroke index row</button></div>` : ""}
+    </div>
     <div><h3>Tees</h3><p class="note">Leave 9-hole boxes blank if the card doesn't list them.</p>
     <div class="table-scroll"><table class="tee-table tee-edit"><thead><tr><th rowspan="2">Tees</th><th rowspan="2">Yards</th><th colspan="2">18 holes</th><th colspan="2">Front 9</th><th colspan="2">Back 9</th><th rowspan="2"></th></tr><tr><th>Rating</th><th>Slope</th><th>Rating</th><th>Slope</th><th>Rating</th><th>Slope</th></tr></thead>
     <tbody id="cf-tees">${(c.tees || []).map(teeRow).join("")}</tbody></table></div>
@@ -662,9 +668,18 @@ function renderCourseForm(el) {
     const hcp = [...el.querySelectorAll("[data-hcp]")].map((i) => numOrNull(i.value));
     c.pars = pars.every((p) => p == null) ? null : pars;
     c.hcp = hcp.every((p) => p == null) ? null : hcp;
-    c.tees = [...el.querySelectorAll("#cf-tees tr")].map((tr) => { const t = {}; tr.querySelectorAll("input").forEach((i) => { t[i.dataset.k] = i.dataset.k === "name" ? i.value.trim() : numOrNull(i.value); }); return t; });
+    c.tees = [...el.querySelectorAll("#cf-tees tr")].map((tr, ti) => {
+      const t = {};
+      tr.querySelectorAll("input").forEach((i) => { t[i.dataset.k] = i.dataset.k === "name" ? i.value.trim() : numOrNull(i.value); });
+      // this tee's own stroke indexes, if it has a row for them (kept even while blank, until removed)
+      const own = [...el.querySelectorAll(`[data-thcp^="${ti}-"]`)].map((i) => numOrNull(i.value));
+      if (own.length) t.hcp = own;
+      return t;
+    });
   };
   $("cf-add").onclick = () => { read(); c.tees.push({ name: "" }); renderCourseForm(el); };
+  if ($("cf-si-add")) $("cf-si-add").onclick = () => { read(); const t = c.tees[+$("cf-si-tee").value]; if (t) t.hcp = new Array(18).fill(null); renderCourseForm(el); };
+  el.querySelectorAll("[data-rmsi]").forEach((b) => b.onclick = () => { read(); delete c.tees[+b.dataset.rmsi].hcp; renderCourseForm(el); });
   el.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => { read(); c.tees.splice(+b.dataset.rm, 1); renderCourseForm(el); });
   $("cf-cancel").onclick = () => { S.courseEdit = null; renderCourses(el); };
   $("cf").onsubmit = async (e) => {
@@ -674,6 +689,12 @@ function renderCourseForm(el) {
     if (c.pars && !c.pars.every((x) => x >= 3 && x <= 6)) p.push("Pars must be 3 to 6 on every hole (or all blank).");
     if (c.hcp && [...c.hcp].sort((a, b) => a - b).join() !== Array.from({ length: 18 }, (_, i) => i + 1).join()) p.push("Stroke indexes must use each number 1 to 18 once (or all blank).");
     if (!c.tees.length) p.push("Add at least one set of tees.");
+    const oneTo18 = Array.from({ length: 18 }, (_, i) => i + 1).join();
+    c.tees.forEach((t) => {
+      if (!t.hcp) return;
+      if (t.hcp.every((x) => x == null)) { delete t.hcp; return; } // an empty row means "same as the course"
+      if ([...t.hcp].sort((a, b) => a - b).join() !== oneTo18) p.push(`Stroke indexes for "${t.name || "?"}" must use each number 1 to 18 once.`);
+    });
     c.tees.forEach((t) => { if (!t.name || !(t.rating > 50 && t.rating < 85) || !(t.slope >= 55 && t.slope <= 155)) p.push(`Tees "${t.name || "?"}" need a name, an 18-hole rating and a slope (55-155).`); });
     if (p.length) { $("cf-msg").textContent = p.join(" "); return; }
     try {

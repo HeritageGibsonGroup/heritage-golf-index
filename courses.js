@@ -13,7 +13,10 @@ export const HERITAGE = {
     { name: "White", yards: 6122, rating: 69.4, slope: 126, fRating: 34.5, fSlope: 122, bRating: 34.9, bSlope: 130 },
     { name: "White and Gold", yards: 5926, rating: 68.3, slope: 124, fRating: 34.0, fSlope: 121, bRating: 34.3, bSlope: 127 },
     { name: "Gold", yards: 5684, rating: 67.1, slope: 120, fRating: 33.6, fSlope: 118, bRating: 33.5, bSlope: 122 },
-    { name: "Red", yards: 4977, rating: 64.1, slope: 111, fRating: null, fSlope: null, bRating: null, bSlope: null },
+    { name: "Gold/Red Hybrid", yards: 5264, rating: 65.8, slope: 114, fRating: 32.9, fSlope: 112, bRating: 32.9, bSlope: 116 },
+    { name: "Red", yards: 4977, rating: 64.1, slope: 111, fRating: 31.9, fSlope: 110, bRating: 32.2, bSlope: 112,
+      // the Red tees have their own stroke indexes; every other tee uses the course's
+      hcp: [7, 17, 13, 3, 9, 1, 5, 15, 11, 8, 10, 16, 2, 4, 6, 14, 18, 12] },
   ],
 };
 export const HOME_COURSE_ID = "heritage";
