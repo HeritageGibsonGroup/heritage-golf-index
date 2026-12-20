@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=12";
-import * as W from "./whs.js?v=12";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=12";
+import { store, DEMO } from "./store.js?v=13";
+import * as W from "./whs.js?v=13";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=13";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -169,6 +169,8 @@ function showJoin() {
     $("g-msg").textContent = "One moment…";
     const base = { name, email: S.user.email, role: "player" };
     try {
+      // the sign-in token may predate the email confirmation; the database checks the token
+      await store.refreshSignIn().catch(() => {});
       if (await store.hasInvite(S.user.email)) await store.createMember(S.user.uid, { ...base, status: "approved" });
       else {
         // The security rules allow this only for the site owner's own email (in demo mode, the first person in).

@@ -6,7 +6,7 @@
 //   invites/{email}           { email, createdAt }  (email in lower case)
 //   public/{uid}              summary every approved player can see: { name, hi, low, n, last, lastCourse, lastAgs, trend[], updatedAt }
 //   members/{uid}.following   uids this player follows (only they can read it)
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=12";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=13";
 
 export const DEMO = !FIREBASE_CONFIG || !FIREBASE_CONFIG.apiKey || FIREBASE_CONFIG.apiKey.startsWith("PASTE");
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -77,6 +77,8 @@ function firebaseStore() {
       // the account exists and is signed in even if this email fails; the next screen can send it again
       try { await A.sendEmailVerification(cred.user, { url: location.origin + location.pathname }); } catch (e) { console.warn("verification email", e); }
     },
+    // a fresh sign-in token, so the database sees an email confirmed since this device signed in
+    async refreshSignIn() { await ready; if (auth.currentUser) await auth.currentUser.getIdToken(true); },
     async resendVerification() { await ready; await A.sendEmailVerification(auth.currentUser, { url: location.origin + location.pathname }); },
     // after the person taps the link: refresh the account and its token so the database sees the confirmed email
     async checkVerified() {
@@ -159,6 +161,7 @@ function demoStore() {
     // demo: a new PIN account waits on the confirm screen; "I've confirmed it" lets it through
     async createPinAccount(email, pin) { await tick(); (s.pins = s.pins || {})[email] = pin; s.unverified = true; s.signedIn = true; save(); cb(ME); },
     async resendVerification() { await tick(); },
+    async refreshSignIn() { await tick(); },
     async checkVerified() { await tick(); s.unverified = false; save(); return true; },
     async resetPin() { await tick(); },
     async getMember(uid) { await tick(); return s.members[uid] ? { id: uid, ...clone(s.members[uid]) } : null; },
