@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=13";
-import * as W from "./whs.js?v=13";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=13";
+import { store, DEMO } from "./store.js?v=14";
+import * as W from "./whs.js?v=14";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=14";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -244,7 +244,7 @@ async function syncMySummary() {
 }
 
 store.onAuth((u) => {
-  S.user = u; S.me = null; S.viewUid = null; S.tab = "home";
+  S.user = u; S.me = null; S.viewUid = null; S.tab = "post"; // the app opens on Post a score
   if (DEMO) $("demo-band").hidden = false;
   if (!u) return store.linkPending() ? showFinishLink() : showSignIn();
   if (!u.verified) return showVerify();
@@ -291,6 +291,8 @@ function renderDevice(el) {
     <h2>Your tees</h2>
     <p>Men and women play the same tee boxes, but with different course ratings and slopes. Choose yours, and <b>Post a score</b> offers only your tees.</p>
     <div class="seg" role="group" aria-label="Your tees">${["men", "women", "all"].map((k) => `<button type="button" data-myratings="${k}" aria-pressed="${ratingsOf(S.me) === k}">${RATINGS_LABEL[k]}</button>`).join("")}</div>
+    <p style="margin-top:12px">Your usual tee box. <b>Post a score</b> starts on it at any course that has it; you can still pick another tee for a round.</p>
+    <div id="d-teewrap">${prefTeeSelect("id", "d-tee", S.me.tee || "", S.me.ratings, "Usual tee")}</div>
     <p class="msg" id="d-rmsg" role="status"></p>
     <p class="note">A course with only one set of ratings always shows all its tees.</p>
   </div>
@@ -318,8 +320,18 @@ function renderDevice(el) {
       if (S.form && !S.form.id) S.form = null; // a new score form starts again with the right tees
       el.querySelectorAll("[data-myratings]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       $("d-rmsg").textContent = v === "all" ? "Saved. Post a score shows every set of tees." : `Saved. Post a score shows ${RATINGS_LABEL[v].toLowerCase()} tees.`;
+      $("d-teewrap").innerHTML = prefTeeSelect("id", "d-tee", S.me.tee || "", v, "Usual tee"); wireMyTee();
     } catch (e) { $("d-rmsg").textContent = "Couldn't save: " + (e.message || e.code); }
   });
+  const wireMyTee = () => $("d-tee").onchange = async (e) => {
+    const v = e.target.value;
+    try {
+      await store.updateMember(S.user.uid, { tee: v }); S.me.tee = v;
+      if (S.form && !S.form.id) S.form = null;
+      $("d-rmsg").textContent = v ? `Saved. Post a score starts on the ${v} tees.` : "Saved. Post a score starts on the tees you used last.";
+    } catch (err) { $("d-rmsg").textContent = "Couldn't save: " + (err.message || err.code); }
+  };
+  wireMyTee();
   $("d-pinform").onsubmit = async (ev) => {
     ev.preventDefault();
     const p = $("d-pin").value.trim(), p2 = $("d-pin2").value.trim();
@@ -355,7 +367,7 @@ function renderHeader() {
   if ($("h-back")) $("h-back").onclick = async () => { S.viewUid = null; S.viewName = ""; S.tab = "admin"; S.form = null; await loadRecord(); renderAll(); };
 }
 function renderTabs() {
-  const tabs = [["home", "Index"], ["rounds", "Rounds"], ["post", "Post a score"], ["friends", "Friends"], ["courses", "Courses"]];
+  const tabs = [["post", "Post a score"], ["home", "Index"], ["rounds", "Rounds"], ["friends", "Friends"], ["courses", "Courses"]];
   if (isAdmin()) tabs.push(["admin", "Admin"]);
   // an admin viewing another player's record gets the Post tab only to edit one of that player's rounds
   const shown = tabs.filter(([k]) => !(k === "post" && viewingOther() && !(S.tab === "post" && S.form && S.form.id)));
@@ -601,13 +613,30 @@ function teeOptions(tees, cur) {
   if (!wt.length || !mt.length) return tees.map((t) => opt(t, false)).join("");
   return `<optgroup label="Men's tees">${mt.map((t) => opt(t, false)).join("")}</optgroup><optgroup label="Women's tees">${wt.map((t) => opt(t, true)).join("")}</optgroup>`;
 }
+// a player's usual tee box ("White", "Gold"...): Post a score starts on it wherever the course has it
+const teeBase = (t) => t.name.replace(WOMEN_RE, "");
+function teeChoices(ratings) {
+  const co = courseById(HOME_COURSE_ID) || sortedCourses()[0];
+  return [...new Set(teesFor(co, { ratings }).map(teeBase))];
+}
+function prefTee(co, m = teeMember()) {
+  const p = m && m.tee;
+  return p ? teesFor(co, m).find((t) => teeBase(t) === p) || null : null;
+}
+function prefTeeSelect(attr, id, cur, ratings, label = "Usual tee") {
+  const list = teeChoices(ratings); if (cur && !list.includes(cur)) list.push(cur);
+  return `<label class="sub ratings-pick">${label} <select ${attr}="${esc(id)}" aria-label="Usual tee for ${esc(id)}"><option value="">No preference</option>${list.map((n) => `<option value="${esc(n)}" ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
+}
 function wireTeeTabs(el, rerender) { el.querySelectorAll("[data-teetab]").forEach((b) => b.onclick = () => { S.teeTab = b.dataset.teetab; rerender(); }); }
 function newForm() {
   const co = courseById(HOME_COURSE_ID) || sortedCourses()[0];
   let mode = "holes";
-  try { if (localStorage.getItem("hgit-post-mode") === "total") mode = "total"; } catch (e) {}
+  // hole-by-hole or total score only: saved with the player's account, so every device starts the same way
+  const saved = S.me && S.me.postMode;
+  if (saved === "total" || saved === "holes") mode = saved;
+  else try { if (localStorage.getItem("hgit-post-mode") === "total") mode = "total"; } catch (e) {}
   const f = { id: null, createdAt: null, date: todayIso(), courseId: co ? co.id : "", tee: "", side: "18", mode, rating: null, slope: null, par: null, scores: [], total: null, nines: [null, null] };
-  if (co) { const list = teesFor(co), white = list.find((t) => teeLabel(t) === "White"); f.tee = (teeFor(co) || white || list[0] || {}).name || ""; }
+  if (co) { const list = teesFor(co), white = list.find((t) => teeLabel(t) === "White"); f.tee = (prefTee(co) || teeFor(co) || white || list[0] || {}).name || ""; }
   applyTee(f);
   return f;
 }
@@ -697,7 +726,7 @@ function renderPost(el) {
     </form></div>`;
   const rerender = () => renderPost(el);
   $("p-date").onchange = (e) => { f.date = e.target.value; rerender(); };
-  $("p-course").onchange = (e) => { f.courseId = e.target.value; const c2 = courseById(f.courseId), list = teesFor(c2); f.tee = (teeFor(c2) || list.find((t) => t.name === f.tee) || list[0] || {}).name || ""; f.scores = []; applyTee(f); rerender(); };
+  $("p-course").onchange = (e) => { f.courseId = e.target.value; const c2 = courseById(f.courseId), list = teesFor(c2); f.tee = (prefTee(c2) || teeFor(c2) || list.find((t) => t.name === f.tee) || list[0] || {}).name || ""; f.scores = []; applyTee(f); rerender(); };
   $("p-tee").onchange = (e) => { f.tee = e.target.value; rememberTee(f.courseId, f.tee); applyTee(f); rerender(); };
   $("p-side").onchange = (e) => { f.side = e.target.value; f.scores = []; f.nines = [null, null]; f.total = null; applyTee(f); rerender(); };
   $("p-rating").oninput = (e) => { f.rating = numOrNull(e.target.value); updateTotals(); };
@@ -705,8 +734,9 @@ function renderPost(el) {
   $("p-par").oninput = (e) => { if (!f.pars) { f.par = numOrNull(e.target.value); updateTotals(); } };
   el.querySelectorAll(".seg.mode button").forEach((b) => b.onclick = () => {
     f.mode = b.dataset.mode;
-    // remember the choice on this device: new rounds start in the same mode
+    // remember the choice: new rounds start in the same mode, on this device and the player's others
     try { localStorage.setItem("hgit-post-mode", f.mode); } catch (e) {}
+    if (S.me && S.me.postMode !== f.mode) { S.me.postMode = f.mode; store.updateMember(S.user.uid, { postMode: f.mode }).catch((e) => console.warn("Couldn't save the score mode", e)); }
     rerender();
   });
   if ($("p-total")) $("p-total").oninput = (e) => { f.total = numOrNull(e.target.value); updateTotals(); };
@@ -1023,6 +1053,7 @@ async function copyStaged() {
   if (!inv) return;
   // men's or women's tees, if the admin chose for them on the invitation
   if (inv.ratings && !S.me.ratings) { await store.updateMember(S.user.uid, { ratings: inv.ratings }); S.me.ratings = inv.ratings; }
+  if (inv.tee && !S.me.tee) { await store.updateMember(S.user.uid, { tee: inv.tee }); S.me.tee = inv.tee; }
   if (!inv.rounds) return;
   const have = new Set((await store.listRounds(S.user.uid)).map((r) => r.id));
   for (const r of stagedOf(inv)) if (!have.has(r.id)) await store.saveRound(S.user.uid, { ...r, uid: S.user.uid });
@@ -1136,13 +1167,13 @@ async function renderAdmin(el) {
     ${pending.length ? `<div class="panel attention"><h2>Waiting for approval</h2><div class="table-scroll"><table class="hc-table"><tbody>${pending.map((m) => `<tr><td><b>${esc(m.name)}</b><div class="sub">${esc(m.email)}</div></td><td class="num"><button class="small" data-approve="${esc(m.id)}">Approve</button> <button class="ghost small" data-decline="${esc(m.id)}">Decline</button></td></tr>`).join("")}</tbody></table></div></div>` : ""}
     <div class="panel"><div class="head"><h2>Players</h2><p class="note">${S.members.filter((m) => m.status === "approved").length} with access</p></div>
       <div class="table-scroll"><table class="hc-table"><thead><tr><th>Player</th><th class="num">Index</th><th class="num">Rounds</th><th>Last played</th><th></th></tr></thead><tbody>
-      ${others.map((m) => { const st = S.memberStats[m.id]; const me = m.id === S.user.uid; return `<tr class="${m.status !== "approved" ? "dim" : ""}"><td><b>${esc(m.name)}</b>${m.role === "admin" ? ` <span class="chip">Admin</span>` : ""}${m.status !== "approved" ? ` <span class="chip">No access</span>` : ""}<div class="sub">${esc(m.email)}</div>${m.status === "approved" ? ratingsSelect("data-ratings", m.id, m.ratings) : ""}</td><td class="num">${st ? idx(st.hi) : ""}</td><td class="num">${st ? st.n : ""}</td><td>${st && st.last ? fmtDate(st.last) : ""}</td>
-        <td class="num nowrap">${m.status === "approved" ? `<button class="ghost small" data-view="${esc(m.id)}">View</button> <button class="ghost small" data-import="${esc(m.id)}">Import scores</button>` : ""}${me ? "" : m.status === "approved" ? ` <button class="link" data-block="${esc(m.id)}">Remove access</button>` : ` <button class="link" data-approve="${esc(m.id)}">Restore access</button>`}${!me && m.status === "approved" ? ` <button class="link" data-role="${esc(m.id)}">${m.role === "admin" ? "Remove admin" : "Make admin"}</button>` : ""}</td></tr>`; }).join("")}
+      ${others.map((m) => { const st = S.memberStats[m.id]; const me = m.id === S.user.uid; return `<tr class="${m.status !== "approved" ? "dim" : ""}"><td><b>${esc(m.name)}</b>${m.role === "admin" ? ` <span class="chip">Admin</span>` : ""}${m.status !== "approved" ? ` <span class="chip">No access</span>` : ""}<div class="sub">${esc(m.email)}</div>${m.status === "approved" ? `<div class="pick-row">${ratingsSelect("data-ratings", m.id, m.ratings)}${prefTeeSelect("data-preftee", m.id, m.tee || "", m.ratings)}</div>` : ""}</td><td class="num">${st ? idx(st.hi) : ""}</td><td class="num">${st ? st.n : ""}</td><td>${st && st.last ? fmtDate(st.last) : ""}</td>
+        <td class="num nowrap">${m.status === "approved" ? `<button class="ghost small" data-view="${esc(m.id)}">View</button> <button class="ghost small" data-import="${esc(m.id)}">Import scores</button>` : ""}${me ? "" : m.status === "approved" ? ` <button class="link" data-block="${esc(m.id)}">Remove access</button>` : ` <button class="link" data-approve="${esc(m.id)}">Restore access</button> <button class="link" data-delete="${esc(m.id)}">Delete</button>`}${!me && m.status === "approved" ? ` <button class="link" data-role="${esc(m.id)}">${m.role === "admin" ? "Remove admin" : "Make admin"}</button>` : ""}</td></tr>`; }).join("")}
       </tbody></table></div></div>
     <div class="panel"><div class="head"><h2>Invite players</h2><p class="note">An invited email gets straight in. Anyone else who signs in has to wait for your approval.</p></div>
       <form id="inv-form" class="filters"><label style="flex:1 1 16rem">Email<input id="inv-email" type="email" required placeholder="friend@example.com"></label><button type="submit">Add invite</button></form>
       <p class="msg" id="inv-msg" role="status"></p>
-      ${S.invites.length ? `<div class="table-scroll"><table class="hc-table"><tbody>${S.invites.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((i) => `<tr class="${S.justInvited === i.email ? "counts" : ""}"><td>${esc(i.email)}</td><td>${joined.has(i.email) ? `<span class="chip counts-chip">Joined</span>` : `<span class="sub">Not signed in yet</span>${i.rounds && Object.keys(i.rounds).length ? ` <span class="chip">${Object.keys(i.rounds).length} scores waiting</span>` : ""}${ratingsSelect("data-invratings", i.email, i.ratings)}`}</td><td class="num nowrap">${joined.has(i.email) ? "" : `<a class="btnlink" href="${esc(inviteMailto(i.email))}">Email invitation</a> <button class="ghost small" data-copyinv="${esc(i.email)}">Copy invitation</button> <button class="ghost small" data-impinv="${esc(i.email)}">Import scores</button> `}<button class="link" data-uninvite="${esc(i.email)}">Remove</button></td></tr>`).join("")}</tbody></table></div>
+      ${S.invites.length ? `<div class="table-scroll"><table class="hc-table"><tbody>${S.invites.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((i) => `<tr class="${S.justInvited === i.email ? "counts" : ""}"><td>${esc(i.email)}</td><td>${joined.has(i.email) ? `<span class="chip counts-chip">Joined</span>` : `<span class="sub">Not signed in yet</span>${i.rounds && Object.keys(i.rounds).length ? ` <span class="chip">${Object.keys(i.rounds).length} scores waiting</span>` : ""}<div class="pick-row">${ratingsSelect("data-invratings", i.email, i.ratings)}${prefTeeSelect("data-invtee", i.email, i.tee || "", i.ratings)}</div>`}</td><td class="num nowrap">${joined.has(i.email) ? "" : `<a class="btnlink" href="${esc(inviteMailto(i.email))}">Email invitation</a> <button class="ghost small" data-copyinv="${esc(i.email)}">Copy invitation</button> <button class="ghost small" data-impinv="${esc(i.email)}">Import scores</button> `}<button class="link" data-uninvite="${esc(i.email)}">Remove</button></td></tr>`).join("")}</tbody></table></div>
       <p class="note" style="margin-top:8px"><b>Email invitation</b> opens a ready-to-send message in your email program. If nothing opens (or you use Gmail in a browser), use <b>Copy invitation</b> and paste it into an email or a text.</p>` : ""}
       <p class="note" style="margin-top:10px">Then send them the site's address: <b>${esc(location.origin + location.pathname)}</b></p>
     </div></div>`;
@@ -1153,6 +1184,25 @@ async function renderAdmin(el) {
     if (s.dataset.ratings === S.user.uid) { S.me.ratings = s.value; if (S.form && !S.form.id) S.form = null; }
   }));
   el.querySelectorAll("select[data-invratings]").forEach((s) => s.onchange = () => act(() => store.stageInvite(s.dataset.invratings, { ratings: s.value })));
+  el.querySelectorAll("select[data-preftee]").forEach((s) => s.onchange = () => act(async () => {
+    await store.updateMember(s.dataset.preftee, { tee: s.value });
+    if (s.dataset.preftee === S.user.uid) { S.me.tee = s.value; if (S.form && !S.form.id) S.form = null; }
+  }));
+  el.querySelectorAll("select[data-invtee]").forEach((s) => s.onchange = () => act(() => store.stageInvite(s.dataset.invtee, { tee: s.value })));
+  // a player without access can be deleted for good, with their rounds (and their invitation, so they can't walk back in)
+  el.querySelectorAll("[data-delete]").forEach((b) => b.onclick = async () => {
+    const m = S.members.find((x) => x.id === b.dataset.delete);
+    let rs = [];
+    try { rs = await store.listRounds(m.id); } catch (e) {}
+    const inv = S.invites.find((i) => i.email === (m.email || "").toLowerCase());
+    if (!confirm(`Delete ${m.name} (${m.email}) for good?\n\n${rs.length ? `Their ${rs.length} round${rs.length === 1 ? "" : "s"} will be deleted too. ` : ""}${inv ? "Their invitation will be removed. " : ""}This can't be undone.\n\nIf they sign in again, they'll have to ask for approval.`)) return;
+    act(async () => {
+      for (const r of rs) await store.deleteRound(m.id, r.id);
+      await store.deletePublic(m.id).catch(() => {});
+      if (inv) await store.removeInvite(inv.email);
+      await store.deleteMember(m.id);
+    });
+  });
   el.querySelectorAll("[data-decline]").forEach((b) => b.onclick = () => { if (confirm("Decline this request? They won't be able to use the site.")) act(() => store.updateMember(b.dataset.decline, { status: "disabled" })); });
   el.querySelectorAll("[data-block]").forEach((b) => b.onclick = () => { const m = S.members.find((x) => x.id === b.dataset.block); if (confirm(`Remove ${m.name}'s access? Their rounds are kept, and you can restore access later.`)) act(async () => { await store.updateMember(m.id, { status: "disabled" }); await store.deletePublic(m.id).catch(() => {}); }); });
   el.querySelectorAll("[data-role]").forEach((b) => b.onclick = () => { const m = S.members.find((x) => x.id === b.dataset.role); const mk = m.role !== "admin"; if (confirm(mk ? `Make ${m.name} an admin? They'll be able to approve players, see everyone's rounds and edit courses.` : `Remove ${m.name}'s admin rights?`)) act(() => store.updateMember(m.id, { role: mk ? "admin" : "player" })); });
