@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=14";
-import * as W from "./whs.js?v=14";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=14";
+import { store, DEMO } from "./store.js?v=16";
+import * as W from "./whs.js?v=16";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=16";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 14;
+const APP_VERSION = 16;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -515,7 +515,9 @@ function courseHandicapTable(c, hi) {
   const par18 = c.pars ? sum(c.pars) : null, parF = c.pars ? sum(c.pars.slice(0, 9)) : null, parB = c.pars ? sum(c.pars.slice(9)) : null;
   // a player who chose men's or women's sees just those; anyone else gets the Men's / Women's tabs
   const tt = ratingsOf(teeMember()) === "all" ? teeTabs(c) : { html: "", tees: teesFor(c), women: ratingsOf(teeMember()) === "women" };
-  const rows = tt.tees.map((t) => `<tr><td>${esc(teeName(t, tt.women))}</td><td class="num">${t.yards || ""}</td><td class="num"><b>${chTxt(W.courseHandicap(hi, t.slope, t.rating, par18 ?? t.par, 18))}</b></td><td class="num">${chTxt(W.courseHandicap(hi, t.fSlope, t.fRating, parF, 9))}</td><td class="num">${chTxt(W.courseHandicap(hi, t.bSlope, t.bRating, parB, 9))}</td></tr>`).join("");
+  // the player's usual tee box stands out
+  const usual = (teeMember() || {}).tee;
+  const rows = tt.tees.map((t) => `<tr${usual && teeBase(t) === usual ? ` class="mine"` : ""}><td>${esc(teeName(t, tt.women))}</td><td class="num">${t.yards || ""}</td><td class="num"><b>${chTxt(W.courseHandicap(hi, t.slope, t.rating, par18 ?? t.par, 18))}</b></td><td class="num">${chTxt(W.courseHandicap(hi, t.fSlope, t.fRating, parF, 9))}</td><td class="num">${chTxt(W.courseHandicap(hi, t.bSlope, t.bRating, parB, 9))}</td></tr>`).join("");
   return `${tt.html}<div class="table-scroll"><table class="hc-table"><thead><tr><th>Tees</th><th class="num">Yards</th><th class="num">18 holes</th><th class="num">Front 9</th><th class="num">Back 9</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note" style="margin-top:8px">For Handicap Index ${idx(hi)}. Strokes you receive, before any handicap allowance for the format.</p>`;
 }
 
@@ -708,11 +710,11 @@ function renderPost(el) {
       ${f.mode === "holes" ? `<div class="holes">${f.side === "18" ? half(0, 9, "Out") + half(9, 18, "In") : half(0, 9, f.side === "F" ? "Out" : "In")}</div>
         <p class="note">Max score is net double bogey (par + 2 + your strokes on that hole)${S.hist.indexOn(f.date) == null ? ", or par + 5 until you have an index" : ""}. Higher scores are reduced automatically.</p>`
       : f.side === "18" ? `<div class="panel"><div class="filters">
-          <label style="max-width:180px">Front 9 (holes 1-9)<input id="p-front" type="number" inputmode="numeric" value="${f.nines[0] ?? ""}"></label>
-          <label style="max-width:180px">Back 9 (holes 10-18)<input id="p-back" type="number" inputmode="numeric" value="${f.nines[1] ?? ""}"></label>
+          <label class="score-lab" style="max-width:180px">Front 9 (holes 1-9)<input id="p-front" class="score-in" type="number" inputmode="numeric" value="${f.nines[0] ?? ""}"></label>
+          <label class="score-lab" style="max-width:180px">Back 9 (holes 10-18)<input id="p-back" class="score-in" type="number" inputmode="numeric" value="${f.nines[1] ?? ""}"></label>
           <p class="note" style="align-self:center">18-hole total: <b id="p-ninesum">${f.nines[0] && f.nines[1] ? f.nines[0] + f.nines[1] : "—"}</b></p></div>
         <p class="note">Enter the front nine and back nine adjusted scores separately: each hole capped at net double bogey, par + 2 + strokes you get on that hole${S.hist.indexOn(f.date) == null ? " (par + 5 until you have an index)" : ""}. Entering hole by hole does this for you.</p></div>`
-      : `<div class="panel"><label style="max-width:260px">Adjusted gross score<input id="p-total" type="number" inputmode="numeric" value="${f.total ?? ""}"></label>
+      : `<div class="panel"><label class="score-lab" style="max-width:260px">Adjusted gross score<input id="p-total" class="score-in" type="number" inputmode="numeric" value="${f.total ?? ""}"></label>
         <p class="note">Your score with each hole capped at net double bogey: par + 2 + strokes you get on that hole${S.hist.indexOn(f.date) == null ? " (par + 5 until you have an index)" : ""}. Entering hole by hole does this for you.</p></div>`}
       <div class="totals">
         <div class="tt">

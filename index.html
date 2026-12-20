@@ -154,6 +154,13 @@ table.sc { width: 100%; min-width: 520px; border-collapse: collapse }
 .sc tr.static td { color: var(--muted); font-size: 14px }
 .sc td.tot { background: var(--soft); font: 700 15px var(--mono); min-width: 2.8rem }
 .sc input.cell { width: 2.6em; padding: 7px 2px; text-align: center; font: 600 17px var(--mono) }
+/* the boxes a score goes in: a firm outline so they stand out */
+input.score-in, .sc input.cell { background: var(--surface); border: 2px solid var(--muted) }
+input.score-in { font: 600 18px var(--mono); padding: 9px 10px }
+input.score-in:focus, .sc input.cell:focus { border-color: var(--green) }
+label.score-lab { color: var(--ink); font-size: 13px }
+.hc-table tr.mine td { background: color-mix(in srgb, var(--green) 14%, transparent); font-weight: 700 }
+.hc-table tr.mine td:first-child { box-shadow: inset 4px 0 0 var(--green) }
 .sc input.cell.over-max { border-color: var(--under); color: var(--under) }
 @media (max-width: 520px) {
   table.sc { min-width: 0 }
@@ -201,6 +208,6 @@ table.sc { width: 100%; min-width: 520px; border-collapse: collapse }
 <footer class="ver wrap" id="ver"></footer>
 <div id="toast" role="status" hidden></div>
 <noscript><p class="empty">This site needs JavaScript.</p></noscript>
-<script type="module" src="app.js?v=14"></script>
+<script type="module" src="app.js?v=16"></script>
 </body>
 </html>
