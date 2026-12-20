@@ -1,10 +1,10 @@
-import { store, DEMO } from "./store.js?v=11";
-import * as W from "./whs.js?v=11";
-import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=11";
+import { store, DEMO } from "./store.js?v=12";
+import * as W from "./whs.js?v=12";
+import { HERITAGE, HOME_COURSE_ID } from "./courses.js?v=12";
 
 // ---------- version ----------
 // Raise APP_VERSION with every update, together with every ?v= number (imports here, in store.js and in index.html).
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 const APP_DATE = "Dec 19, 2026";
 document.getElementById("ver").textContent = `Heritage Golf Index Tracker · Version ${APP_VERSION} · ${APP_DATE}`;
 // Compare with the newest index.html on the server; if it loads a later app.js, offer a reload.
@@ -129,7 +129,7 @@ function showVerify() {
   setGate(`<div class="panel gate-card">
     <h2>Confirm your email</h2>
     <p>We sent a link to <b>${esc(S.user.email)}</b>. Open that email (on this or any device) and tap the link. Then come back here and tap <b>I've confirmed it</b>.</p>
-    <p class="note">It comes from a noreply@…firebaseapp.com address, so check your spam folder if it isn't there in a minute or two. You only do this once.</p>
+    <p class="note">It comes from <b>Heritage Golf Index Tracker</b> with the subject "Verify your email". It can take a few minutes, so check your spam or junk folder too. You only do this once.</p>
     <div class="btns"><button id="g-verified">I've confirmed it</button><button class="ghost" id="g-resend">Send it again</button></div>
     <p class="msg" id="g-msg" role="status"></p>
     <p><button class="link" id="g-out">Use a different email</button></p>
@@ -300,7 +300,7 @@ function renderDevice(el) {
     <h3>Or get a sign-in link by email</h3>
     <p>We'll email a sign-in link to <b>${esc(S.user.email)}</b>.</p>
     <ol class="steps">
-      <li>On the <b>device you want to add</b> (not this one), open that email. It comes from a noreply@…firebaseapp.com address, so check your spam folder if it isn't there in a minute or two.</li>
+      <li>On the <b>device you want to add</b> (not this one), open that email. It comes from <b>Heritage Golf Index Tracker</b> and can take a few minutes, so check your spam or junk folder too.</li>
       <li>Tap the link. The site opens and asks you to type your email address once, to confirm it's you.</li>
       <li>On an iPhone, open the site in Safari, then tap <b>Share &gt; Add to Home Screen</b> to keep it handy.</li>
     </ol>
@@ -941,7 +941,7 @@ function inviteMessage(email) {
     "",
     `1. Open the site: ${siteUrl()}`,
     `2. Tap "New here? Create your PIN", type ${email} and choose a PIN of 6 or more digits. Please use this email address: it's the one on the invitation. (If it's a Gmail or Google account, you can tap "Continue with Google" instead and skip step 3.)`,
-    "3. We'll email you a link to confirm your address, one time only. It comes from a noreply@...firebaseapp.com address, so check your spam folder if it isn't there in a minute or two. Tap the link, then go back to the site and tap \"I've confirmed it\".",
+    "3. We'll email you a link to confirm your address, one time only. It comes from \"Heritage Golf Index Tracker\" with the subject \"Verify your email\". It can take a few minutes, so check your spam or junk folder too. Tap the link, then go back to the site and tap \"I've confirmed it\".",
     "4. On an iPhone, open the site in Safari, then tap Share > Add to Home Screen to keep it handy.",
     "5. From then on, sign in on any phone or computer with your email and PIN. No more emails.",
     "",
